@@ -15,6 +15,7 @@ public final class PushTestGate {
     public enum Verdict { WAITING, FORWARD_OK, LEFT_OK, PASSED, X_REVERSED, Y_REVERSED, PODS_SWAPPED }
 
     private static final double LEFT_START_INCHES = 1.0;
+    private static final double MAX_PUSH_INCHES = 30.0;
 
     private final double thresholdInches;
     private final double lateralRatio;
@@ -34,6 +35,7 @@ public final class PushTestGate {
     private boolean podsSwapped;
     private boolean rezeroed;
     private boolean diagonal;
+    private boolean tooFar;
     private boolean poseValid;
 
     public PushTestGate(double thresholdInches, double lateralRatio) {
@@ -61,6 +63,7 @@ public final class PushTestGate {
         podsSwapped = false;
         rezeroed = false;
         diagonal = false;
+        tooFar = false;
         poseValid = true;
     }
 
@@ -81,6 +84,7 @@ public final class PushTestGate {
             forwardAtPass = 0.0;
             lateralAtPass = 0.0;
             diagonal = false;
+            tooFar = false;
             return;
         }
         begin(x, y, heading);
@@ -105,7 +109,8 @@ public final class PushTestGate {
         double s = Math.sin(originHeading);
         forward = dx * c + dy * s;
         lateral = -dx * s + dy * c;
-        if (failed()) {
+        tooFar = Math.hypot(forward, lateral) > MAX_PUSH_INCHES;
+        if (failed() || tooFar) {
             diagonal = false;
             return;
         }
@@ -230,6 +235,8 @@ public final class PushTestGate {
             verdict = "WRONG (reads sideways)";
         } else if (rezeroed) {
             verdict = "OK (done)";
+        } else if (tooFar) {
+            verdict = String.format(Locale.US, "IGNORED (more than %.0f in from the start pose)", MAX_PUSH_INCHES);
         } else if (leftPassed) {
             verdict = "forward + left OK";
         } else if (forwardPassed) {
@@ -278,6 +285,11 @@ public final class PushTestGate {
         }
         if (podsSwapped) {
             return PODS_SWAPPED_FIX;
+        }
+        if (tooFar && !rezeroed) {
+            return String.format(Locale.US,
+                    "!! push test reading is more than %.0f in from the start pose - ignored; put the robot on the start pose and press BACK",
+                    MAX_PUSH_INCHES);
         }
         if (diagonal) {
             return forwardPassed ? "!! push reads DIAGONAL - push the robot straight LEFT" : DIAGONAL_WARNING;

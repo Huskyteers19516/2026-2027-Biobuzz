@@ -31,7 +31,7 @@ public class Constants {
     public static final String INTAKE = "intake";
     public static final String TRANSFER = "transfer";
     public static final String OUTTAKE = "outtake";
-    public static final String COUNTER_WHEEL = "counter_wheel";
+    public static final String COUNTER_WHEEL = "counterwheel";
     public static final String FLOWER_INTAKE = "flower_intake";
     public static final String OUTTAKE_BLOCKER = "outtake_blocker";
     public static final String WEBCAM = "Webcam 1";
@@ -83,7 +83,7 @@ public class Constants {
     private static final DistanceUnit PINPOINT_OFFSET_UNIT = DistanceUnit.MM;
     private static final DistanceUnit PINPOINT_GLOBAL_UNIT = DistanceUnit.INCH;
     private static final GoBildaPinpointDriver.EncoderDirection PINPOINT_X_POD_DIRECTION =
-            GoBildaPinpointDriver.EncoderDirection.FORWARD;
+            GoBildaPinpointDriver.EncoderDirection.REVERSED;
     private static final GoBildaPinpointDriver.EncoderDirection PINPOINT_Y_POD_DIRECTION =
             GoBildaPinpointDriver.EncoderDirection.FORWARD;
     private static final GoBildaPinpointDriver.GoBildaOdometryPods PINPOINT_POD_TYPE =

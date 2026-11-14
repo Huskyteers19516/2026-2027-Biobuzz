@@ -31,7 +31,7 @@ public final class ShotZones {
     }
 
     public static final Zone[] ZONES = {
-            new Zone("3FT", 38.0, 46.5, 1200.0),
+            new Zone("3FT", 38.0, 46.5, 1000.0),
             new Zone("WALL", 48.0, 64.0, 1150.0),
     };
 

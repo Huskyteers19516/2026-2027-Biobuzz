@@ -254,8 +254,6 @@ public class RobotTeleOp extends OpMode {
         velocityTrim = Range.clip(velocityTrim, -MAX_VELOCITY_TRIM, MAX_VELOCITY_TRIM);
         launcher.setTargetVelocity(baseVelocity + velocityTrim);
         counterwheelOn = launcher.state() != Launcher.State.OFF;
-        double counterwheelTarget = counterwheelOn ? -Range.clip(counterwheelRatio * (baseVelocity + velocityTrim), 0.0, 2800.0) : 0.0;
-        counterwheel.setVelocity(counterwheelTarget);
 
         if (aimHeld && !wasAimHeld) {
             burstThisHold = launcher.queuedShots() > 0 || launcher.isBusy();

@@ -24,7 +24,7 @@ public class Launcher {
 
     public enum State { OFF, SPINNING_UP, READY, FEEDING, CLOSING, RECOVERING, MANUAL_OPEN }
 
-    public static double DEFAULT_TARGET_VELOCITY = 1200.0;
+    public static double DEFAULT_TARGET_VELOCITY = 1000.0;
     public static final double MIN_TARGET_VELOCITY = 500.0;
     public static final double MAX_TARGET_VELOCITY = 2800.0;
 

@@ -500,6 +500,15 @@ public final class PollenSeekEngine {
             status = "SCANNING  !! no pose";
             return;
         }
+        if (localizerSuspect()) {
+            enterAborted(now, "REFUSED - localizer fault earlier this run - " + RESTART_ADVICE + " ("
+                    + localizerSuspectReason() + ")");
+            return;
+        }
+        if (localizerMonitored && localizerHealth != LocalizerHealth.READY) {
+            status = "SCANNING - waiting for Pinpoint status READY (now " + localizerStatusName + ")";
+            return;
+        }
         List<PollenTracker.Cluster> clusters = tracker.confirmedClusters(cfg, now, here.x(), here.y());
         if (clusters.isEmpty()) {
             status = "SCANNING - no confirmed POLLEN yet";

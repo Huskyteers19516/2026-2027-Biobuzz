@@ -8,7 +8,7 @@ public class FieldPointsBlue {
 
     public static final Pose START_POSE = new Pose(81.0, 129.0, Math.toRadians(270.0));
 
-    public static final Pose SHOOT_POSE_1 = new Pose(84.0, 108.0, Math.toRadians(270.0));
+    public static final Pose SHOOT_POSE_1 = new Pose(84.0, 123.0, Math.toRadians(270.0));
     public static final Pose SHOOT_POSE_2 = new Pose(83.0, 34.4, Math.toRadians(90.0));
     public static final Pose FLOWER_3_START = new Pose(17, 55, Math.toRadians(200.0));
     public static final Pose FLOWER_3_END = new Pose(19,40,Math.toRadians(150.0));
