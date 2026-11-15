@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.opmode;
 
 import com.bylazar.configurables.annotations.Configurable;
+import com.pedropathing.api.Paths;
 import com.pedropathing.follower.Follower;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
@@ -21,14 +22,8 @@ import java.util.List;
 @Autonomous(name = "Match Auto", group = "Auto")
 public class MatchAuto extends LinearOpMode {
 
-    /*
-     * 原来 MatchAuto 的路线已经全部在 AutoLibrary 里了，对应的序列号:
-     *   #1   START          -> SHOOT_1          shoot preload
-     *   #72  SHOOT_1 ~ ANGLE_1 -> PARK
-     * 红蓝用同一套号码，坐标自动从 FieldPoints / FieldPointsBlue 取。
-     * 改顺序只要改下面 path(...) 里的数字，所有号码见 autolib/AutoLibrary.java。
-     */
-    private List<Step> route() {
+
+    List<Step> route() {
         List<Step> steps = new ArrayList<>();
 
         steps.add(path(1).shoot(FieldPoints.SHOTS_AT_SHOOT_POSE_1));
@@ -75,6 +70,8 @@ public class MatchAuto extends LinearOpMode {
     private Launcher launcher;
 
     private final ElapsedTime runtime = new ElapsedTime();
+    private boolean parking = false;
+    private String parkResult = "not started";
 
     private GoalScanner.Alliance alliance = FieldPoints.DEFAULT_ALLIANCE;
 
@@ -97,11 +94,12 @@ public class MatchAuto extends LinearOpMode {
 
     @Override
     public void runOpMode() {
+        alliance = defaultAlliance();
         PoseHandoff.clear();
         checkRoute(route());
 
         follower = Constants.createFollower(hardwareMap);
-        scanner = new GoalScanner(hardwareMap);
+        scanner = new GoalScanner(hardwareMap, Constants.CAMERA_ENABLED_IN_MATCH);
 
 
         intake = hardwareMap.get(DcMotor.class, Constants.INTAKE);
@@ -110,6 +108,7 @@ public class MatchAuto extends LinearOpMode {
         intake.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
 
         launcher = new Launcher(hardwareMap);
+        launcher.setTargetVelocity(Launcher.AUTO_TARGET_VELOCITY);
         launcher.setReadyTimeoutSeconds(Launcher.AUTO_READY_TIMEOUT_SECONDS);
         launcher.setStagingTransferPower(Launcher.AUTO_STAGING_TRANSFER_POWER);
         telemetry.addData("Outtake velocity", "%.0f ticks/s", () -> launcher.measuredVelocity());
@@ -201,11 +200,18 @@ public class MatchAuto extends LinearOpMode {
                                 AUTONOMOUS_BUDGET_SECONDS, index + 1);
                         break;
                     }
+                    if (parkDue()) {
+                        stopReason = String.format("park time %.1f s reached at step %d", parkAtSeconds(), index + 1);
+                        break;
+                    }
                     runStep(index, mission.size(), mission.get(index));
                     if (localizerFault != null) {
                         stopReason = localizerFault;
                         break;
                     }
+                }
+                if (localizerFault == null) {
+                    runPark();
                 }
             } finally {
                 stopAll();
@@ -295,12 +301,86 @@ public class MatchAuto extends LinearOpMode {
     }
 
     private boolean canKeepRunning() {
-        return opModeIsActive() && !budgetExhausted();
+        return opModeIsActive() && !budgetExhausted() && !parkDue();
+    }
+
+    double parkAtSeconds() {
+        return -1.0;
+    }
+
+    double parkSegmentTimeoutSeconds() {
+        return 4.0;
+    }
+
+    Pose[] parkRoute(Pose here) {
+        return null;
+    }
+
+    private boolean parkDue() {
+        return !parking && parkAtSeconds() > 0 && runtime.seconds() >= parkAtSeconds();
+    }
+
+    private void runPark() {
+        Pose[] route = parkRoute(follower.pose());
+        if (route == null || route.length == 0 || !opModeIsActive()) {
+            return;
+        }
+        parking = true;
+        intake.setPower(0.0);
+        launcher.stop();
+        for (int i = 0; i < route.length && opModeIsActive(); i++) {
+            Pose target = route[i];
+            int tries = 0;
+            boolean reached = false;
+            while (opModeIsActive() && !reached) {
+                tries++;
+                Pose here = follower.pose();
+                if (here.distance(target) < MIN_PATH_LENGTH_INCHES) {
+                    reached = true;
+                    break;
+                }
+                follower.follow(Paths.line(here, target).linear(here, target));
+                ElapsedTime timer = new ElapsedTime();
+                while (opModeIsActive() && (follower.following() || follower.isBusy())
+                        && timer.seconds() < parkSegmentTimeoutSeconds()) {
+                    tick();
+                    parkResult = String.format("point %d / %d  try %d  %.1f in left", i + 1, route.length, tries,
+                            target.distance(follower.pose()));
+                    telemetry.addData("PARKING", parkResult);
+                    telemetry.addData("Current", formatPose(follower.pose()));
+                    telemetry.addData("Runtime", "%.1f s", runtime.seconds());
+                    telemetry.update();
+                }
+                reached = timer.seconds() < parkSegmentTimeoutSeconds();
+            }
+        }
+        Pose park = route[route.length - 1];
+        follower.hold(park);
+        parkResult = String.format("parked at %.1f s, %.1f in from park point", runtime.seconds(), park.distance(follower.pose()));
+        while (opModeIsActive()) {
+            tick();
+            telemetry.addData("PARKED", parkResult);
+            telemetry.addData("Current", formatPose(follower.pose()));
+            telemetry.update();
+        }
+    }
+
+    GoalScanner.Alliance defaultAlliance() {
+        return FieldPoints.DEFAULT_ALLIANCE;
     }
 
     private void runStep(int index, int total, Step step) {
         if (step.shots > 0) {
             launcher.spinUp();
+        }
+        if (step.waitSeconds > 0) {
+            follower.hold(step.leg.start(alliance));
+            ElapsedTime waitTimer = new ElapsedTime();
+            while (canKeepRunning() && waitTimer.seconds() < step.waitSeconds) {
+                tick();
+                addStepTelemetry(index, total, step, String.format("waiting %.1f / %.1f s", waitTimer.seconds(), step.waitSeconds));
+                telemetry.update();
+            }
         }
         boolean timedOut = drive(index, total, step);
 
@@ -574,7 +654,7 @@ public class MatchAuto extends LinearOpMode {
         GoalAim.Solution aim = goalName == null
                 ? GoalAim.solveUp(alliance, here, scanner)
                 : GoalAim.solveNamed(alliance, here, goalName);
-        launcher.setTargetVelocity(aim.velocity);
+        launcher.setTargetVelocity(Launcher.AUTO_TARGET_VELOCITY);
         follower.hold(here.withHeading(aim.heading));
 
         ElapsedTime turnTimer = new ElapsedTime();
@@ -588,13 +668,13 @@ public class MatchAuto extends LinearOpMode {
             }
             addStepTelemetry(index, total, step, "pose aim turn");
             telemetry.addData("Goal", aim.summary(follower.pose()));
-            telemetry.addData("Velocity", "%.0f for %.1f in", aim.velocity, aim.distance);
+            telemetry.addData("Velocity", "%.0f for %.1f in", launcher.targetVelocity(), aim.distance);
             telemetry.addData("Turn time", "%.2f / %.2f s", turnTimer.seconds(), AIM_TURN_TIMEOUT_SECONDS);
             telemetry.update();
         }
 
         poseAimNote = String.format("%s  %.1f in -> %.0f ticks/s  %s%s",
-                aim.goalName, aim.distance, aim.velocity,
+                aim.goalName, aim.distance, launcher.targetVelocity(),
                 settled ? "aligned" : String.format("TURN TIMEOUT (%.1f deg off)",
                         Math.toDegrees(aim.headingError(follower.pose()))),
                 aim.inEntryAngle ? "" : "  BAD ENTRY ANGLE");
@@ -870,11 +950,11 @@ public class MatchAuto extends LinearOpMode {
         follower.update();
     }
 
-    private Step path(int number) {
+    Step path(int number) {
         return new Step(AutoLibrary.number(number), alliance);
     }
 
-    private static final class Step {
+    static final class Step {
         final AutoLibrary.Leg leg;
         final String name;
         final Pose to;
@@ -882,6 +962,7 @@ public class MatchAuto extends LinearOpMode {
         double intakeSeconds = 0.0;
         boolean intakeWhileDriving = false;
         double pauseSeconds = 0.0;
+        double waitSeconds = 0.0;
         double timeoutSeconds;
 
         Step(AutoLibrary.Leg leg, GoalScanner.Alliance alliance) {
@@ -906,6 +987,11 @@ public class MatchAuto extends LinearOpMode {
             return this;
         }
 
+        Step waitFirst(double seconds) {
+            waitSeconds = seconds;
+            return this;
+        }
+
         Step pause(double seconds) {
             pauseSeconds = seconds;
             return this;
@@ -921,6 +1007,7 @@ public class MatchAuto extends LinearOpMode {
             if (intakeWhileDriving) text.append("  intake-drive");
             if (shots > 0) text.append(String.format("  shoot %d", shots));
             if (intakeSeconds > 0) text.append(String.format("  intake %.1fs", intakeSeconds));
+            if (waitSeconds > 0) text.append(String.format("  wait %.1fs", waitSeconds));
             if (pauseSeconds > 0) text.append(String.format("  pause %.1fs", pauseSeconds));
             return text.length() == 0 ? "drive" : text.toString().trim();
         }

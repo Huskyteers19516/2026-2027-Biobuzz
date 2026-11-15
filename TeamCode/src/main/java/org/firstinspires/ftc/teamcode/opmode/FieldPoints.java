@@ -10,6 +10,18 @@ public class FieldPoints {
 
     public static final Pose SHOOT_POSE_1 = new Pose(59.508, 20.382, Math.toRadians(90.0));
     public static final Pose SHOOT_POSE_2 = new Pose(59.426, 104.948, Math.toRadians(-45.0));
+
+    public static final Pose LOW_START = new Pose(60.0, 10.0, Math.toRadians(90.0));
+    public static final Pose LOW_SHOOT = SHOOT_POSE_1;
+    public static final Pose LOW_PARK = new Pose(7.367, 116.604, Math.toRadians(90.0));
+    public static final Pose LOW_PARK_VIA = new Pose(36.0, 36.0, Math.toRadians(90.0));
+
+    public static final Pose REVERSE_START = new Pose(60.0, 10.0, Math.toRadians(270.0));
+    public static final Pose UP_RACK_ENTRY = new Pose(60.629, 35.382, Math.toRadians(270.0));
+    public static final Pose UP_RACK_EXIT = new Pose(60.629, 104.899, Math.toRadians(270.0));
+    public static final Pose TOP_SHOOT = new Pose(60.0, 123.0, Math.toRadians(270.0));
+    public static final Pose TOP_PARK_VIA_1 = new Pose(40.0, 120.6, Math.toRadians(270.0));
+    public static final Pose TOP_PARK_VIA_2 = new Pose(20.0, 118.3, Math.toRadians(270.0));
     public static final Pose FLOWER_1_START = new Pose(17, 55, Math.toRadians(200.0));
     public static final Pose FLOWER_1_END = new Pose(19,40,Math.toRadians(150.0));
     public static final Pose FLOWER_2_START = new Pose(40.5, 127.5, Math.toRadians(60.0));

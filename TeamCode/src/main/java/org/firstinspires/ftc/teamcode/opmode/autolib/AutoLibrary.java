@@ -16,7 +16,17 @@ import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_3_START;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_4;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_4_END;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_4_START;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.LOW_PARK;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.LOW_PARK_VIA;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.LOW_SHOOT;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.LOW_START;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.PARK;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.REVERSE_START;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.TOP_PARK_VIA_1;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.TOP_PARK_VIA_2;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.TOP_SHOOT;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.UP_RACK_ENTRY;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.UP_RACK_EXIT;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.RACK_AROUND_1;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.RACK_AROUND_2;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.SHOOT_1;
@@ -63,6 +73,7 @@ public final class AutoLibrary {
         ringPaths();
         rackPaths();
         flowerStraddlePaths();
+        lowSidePaths();
     }
 
     private void startPaths() {
@@ -223,6 +234,16 @@ public final class AutoLibrary {
         path(156, START, FLOWER_2);
         path(157, START, FLOWER_3);
         path(158, START, FLOWER_4);
+    }
+
+    private void lowSidePaths() {
+        section("Low side: start below the rack, short shot, park beside the box");
+        path(161, LOW_START, LOW_SHOOT);
+        path(162, LOW_SHOOT, LOW_PARK).via(LOW_PARK_VIA);
+
+        section("Reverse up under the rack to the top shot, then park");
+        path(171, REVERSE_START, TOP_SHOOT).via(UP_RACK_ENTRY, UP_RACK_EXIT);
+        path(172, TOP_SHOOT, LOW_PARK).via(TOP_PARK_VIA_1, TOP_PARK_VIA_2);
     }
 
     public static synchronized AutoLibrary get() {

@@ -30,6 +30,18 @@ public enum Spot {
 
     PARK(FieldPoints.PARK_POSE, FieldPointsBlue.PARK_POSE, false),
 
+    LOW_START(FieldPoints.LOW_START, FieldPointsBlue.LOW_START, false),
+    LOW_SHOOT(FieldPoints.LOW_SHOOT, FieldPointsBlue.LOW_SHOOT, false),
+    LOW_PARK(FieldPoints.LOW_PARK, FieldPointsBlue.LOW_PARK, false),
+    LOW_PARK_VIA(FieldPoints.LOW_PARK_VIA, FieldPointsBlue.LOW_PARK_VIA, false),
+
+    REVERSE_START(FieldPoints.REVERSE_START, FieldPointsBlue.REVERSE_START, false),
+    UP_RACK_ENTRY(FieldPoints.UP_RACK_ENTRY, FieldPointsBlue.UP_RACK_ENTRY, false),
+    UP_RACK_EXIT(FieldPoints.UP_RACK_EXIT, FieldPointsBlue.UP_RACK_EXIT, false),
+    TOP_SHOOT(FieldPoints.TOP_SHOOT, FieldPointsBlue.TOP_SHOOT, false),
+    TOP_PARK_VIA_1(FieldPoints.TOP_PARK_VIA_1, FieldPointsBlue.TOP_PARK_VIA_1, false),
+    TOP_PARK_VIA_2(FieldPoints.TOP_PARK_VIA_2, FieldPointsBlue.TOP_PARK_VIA_2, false),
+
     ANGLE_1(FieldPoints.ANGLE_1, FieldPointsBlue.ANGLE_1, false),
     ANGLE_2(FieldPoints.ANGLE_2, FieldPointsBlue.ANGLE_2, false),
     ANGLE_3(FieldPoints.ANGLE_3, FieldPointsBlue.ANGLE_3, false),

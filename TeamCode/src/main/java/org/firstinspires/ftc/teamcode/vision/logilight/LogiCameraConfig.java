@@ -9,8 +9,8 @@ public class LogiCameraConfig {
     public int height = 480;
     public boolean mjpeg = false;
 
-    public double forwardInches = 0.0;
-    public double leftInches = 0.0;
+    public double forwardInches = 6.0;
+    public double leftInches = 6.2;
     public double upInches = 10.0;
     public double yawLeftDegrees = 0.0;
     public double tiltUpDegrees = 30.0;

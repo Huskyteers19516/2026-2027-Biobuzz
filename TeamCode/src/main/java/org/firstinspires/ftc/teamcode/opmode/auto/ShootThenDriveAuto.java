@@ -49,6 +49,7 @@ public class ShootThenDriveAuto extends LinearOpMode {
         intake = initMotor(INTAKE, Constants.INTAKE_DIRECTION, DcMotor.ZeroPowerBehavior.FLOAT);
 
         launcher = new Launcher(hardwareMap);
+        launcher.setTargetVelocity(Launcher.AUTO_TARGET_VELOCITY);
         launcher.setReadyTimeoutSeconds(Launcher.AUTO_READY_TIMEOUT_SECONDS);
         launcher.setBlockerControlEnabled(false);
         blocker = hardwareMap.get(Servo.class, OUTTAKE_BLOCKER);

@@ -123,6 +123,16 @@ public class GoalScanner {
     private long clusterFrameCount = 0L;
 
     public GoalScanner(HardwareMap hardwareMap) {
+        this(hardwareMap, true);
+    }
+
+    public GoalScanner(HardwareMap hardwareMap, boolean enabled) {
+        if (!enabled) {
+            aprilTag = null;
+            visionPortal = null;
+            fault = "camera disabled (Constants.CAMERA_ENABLED_IN_MATCH = false)";
+            return;
+        }
         try {
             aprilTag = new AprilTagProcessor.Builder()
                     .setTagLibrary(AprilTagGameDatabase.getCurrentGameTagLibrary())

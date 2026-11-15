@@ -63,6 +63,7 @@ public class Launcher {
     public static double DEFAULT_BURST_BOOST = 50.0;
     public static double COUNTER_WHEEL_RATIO = 1.5;
 
+    public static double AUTO_TARGET_VELOCITY = 1200.0;
     public static double AUTO_READY_TIMEOUT_SECONDS = 2.5;
     public static double AUTO_SHOT_TIMEOUT_SECONDS = 4.0;
     public static double PULSE_SPINUP_SECONDS = 2.5;

@@ -67,7 +67,8 @@ public class Constants {
     public static double AIM_TOLERANCE_DEGREES = 2.0;
     public static double AIM_SETTLE_SECONDS = 0.15;
 
-    public static final boolean GOAL_CHECK_CALIBRATED = true;
+    public static final boolean CAMERA_ENABLED_IN_MATCH = false;
+    public static final boolean GOAL_CHECK_CALIBRATED = false;
     public static double CAMERA_ROLL_OFFSET_DEGREES = 0.0;
     public static double GOAL_UP_MAX_ABS_ROLL_DEGREES = 90.0;
     public static final boolean BLOCK_SHOT_WHEN_GOAL_NOT_SEEN = false;

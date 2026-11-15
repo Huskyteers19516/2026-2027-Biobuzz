@@ -10,6 +10,18 @@ public class FieldPointsBlue {
 
     public static final Pose SHOOT_POSE_1 = new Pose(84.0, 123.0, Math.toRadians(270.0));
     public static final Pose SHOOT_POSE_2 = new Pose(83.0, 34.4, Math.toRadians(90.0));
+
+    public static final Pose LOW_START = new Pose(84.0, 10.0, Math.toRadians(90.0));
+    public static final Pose LOW_SHOOT = new Pose(84.492, 20.382, Math.toRadians(90.0));
+    public static final Pose LOW_PARK = new Pose(134.895, 26.674, Math.toRadians(90.0));
+    public static final Pose LOW_PARK_VIA = new Pose(109.7, 23.5, Math.toRadians(90.0));
+
+    public static final Pose REVERSE_START = new Pose(84.0, 10.0, Math.toRadians(270.0));
+    public static final Pose UP_RACK_ENTRY = new Pose(79.018, 33.812, Math.toRadians(270.0));
+    public static final Pose UP_RACK_EXIT = new Pose(79.018, 106.517, Math.toRadians(270.0));
+    public static final Pose TOP_SHOOT = new Pose(84.0, 123.0, Math.toRadians(270.0));
+    public static final Pose TOP_PARK_VIA_1 = new Pose(114.0, 114.0, Math.toRadians(270.0));
+    public static final Pose TOP_PARK_VIA_2 = new Pose(114.0, 39.0, Math.toRadians(270.0));
     public static final Pose FLOWER_3_START = new Pose(17, 55, Math.toRadians(200.0));
     public static final Pose FLOWER_3_END = new Pose(19,40,Math.toRadians(150.0));
     public static final Pose FLOWER_4_START = new Pose(40.5, 127.5, Math.toRadians(60.0));
