@@ -226,6 +226,8 @@ public class GoalScanner {
     private String fault = "";
     private long updateCount = 0L;
     private long clusterFrameCount = 0L;
+    private long frameCount = 0L;
+    private final Map<String, Long> framesByCluster = new LinkedHashMap<String, Long>();
 
     private int controlStep = 0;
     private long controlStepNanos = 0L;
@@ -307,7 +309,11 @@ public class GoalScanner {
             return;
         }
 
-        if (detections == null || detections.isEmpty()) {
+        if (detections == null) {
+            return;
+        }
+        frameCount++;
+        if (detections.isEmpty()) {
             return;
         }
 
@@ -379,6 +385,8 @@ public class GoalScanner {
                     fieldY,
                     turnRate);
             latestByCluster.put(shortName, sighting);
+            Long seen = framesByCluster.get(shortName);
+            framesByCluster.put(shortName, seen == null ? 1L : seen + 1L);
             ArrayDeque<Sighting> history = historyByCluster.get(shortName);
             if (history == null) {
                 history = new ArrayDeque<Sighting>();
@@ -395,8 +403,45 @@ public class GoalScanner {
         }
     }
 
+    public void reapplyControls() {
+        controlStep = 0;
+        controlAttempts = 0;
+        controlNote = "re-applying";
+    }
+
+    public long frameCount() {
+        return frameCount;
+    }
+
+    public long clusterFrames(String shortName) {
+        Long seen = framesByCluster.get(shortName);
+        return seen == null ? 0L : seen;
+    }
+
+    private void applyAutoExposure() {
+        try {
+            ExposureControl exposure = visionPortal.getCameraControl(ExposureControl.class);
+            ExposureControl.Mode[] preference = {
+                    ExposureControl.Mode.AperturePriority,
+                    ExposureControl.Mode.ContinuousAuto,
+                    ExposureControl.Mode.Auto};
+            for (ExposureControl.Mode mode : preference) {
+                if (exposure.isModeSupported(mode)) {
+                    exposure.setMode(mode);
+                    controlNote = "auto exposure (" + mode + ")";
+                    controlStep = 3;
+                    return;
+                }
+            }
+            controlNote = "auto exposure not supported";
+        } catch (Exception e) {
+            controlNote = "auto exposure failed: " + e.getClass().getSimpleName();
+        }
+        controlStep = 3;
+    }
+
     private void applyCameraControls(long now) {
-        if (visionPortal == null || !MANUAL_EXPOSURE) {
+        if (visionPortal == null) {
             return;
         }
         VisionPortal.CameraState state;
@@ -414,6 +459,10 @@ public class GoalScanner {
             return;
         }
         if (controlStep == 3 || controlAttempts >= 5) {
+            return;
+        }
+        if (!MANUAL_EXPOSURE) {
+            applyAutoExposure();
             return;
         }
         try {
