@@ -18,7 +18,8 @@ import org.firstinspires.ftc.teamcode.opmode.GoalScanner;
 import org.firstinspires.ftc.teamcode.opmode.PoseHandoff;
 import org.firstinspires.ftc.teamcode.panels.PanelsBridge;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
-import com.qualcomm.robotcore.hardware.DcMotorEx;
+
+import java.util.Arrays;
 
 @Configurable
 @TeleOp(name = "Robot TeleOp", group = "Testing")
@@ -44,9 +45,6 @@ public class RobotTeleOp extends OpMode {
     private DcMotor intake;
     private Servo flowerIntake;
     private Launcher launcher;
-    private DcMotorEx counterwheel;
-    private boolean counterwheelOn = false;
-    public static double counterwheelRatio = 1.5;
     private Localizer localizer;
     private String localizerFault = "";
     private GoalScanner scanner;
@@ -84,6 +82,11 @@ public class RobotTeleOp extends OpMode {
     private int autoBurstEndShot = 0;
     private boolean wasAimHeld = false;
     private double alignedSince = -1.0;
+    private final double[] lastWritten = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+    private final double[] writtenAt = {-1.0, -1.0, -1.0, -1.0, -1.0, -1.0};
+    private static final double REWRITE_SECONDS = 0.25;
+    private double lastLoopAt = -1.0;
+    private double loopMs = 0.0;
 
 
     @Override
@@ -101,10 +104,6 @@ public class RobotTeleOp extends OpMode {
         flowerIntake = hardwareMap.get(Servo.class, Constants.FLOWER_INTAKE);
         launcher = new Launcher(hardwareMap);
         launcher.setQueueExpireSeconds(Launcher.TELEOP_QUEUE_EXPIRE_SECONDS);
-        counterwheel = hardwareMap.get(DcMotorEx.class, "counterwheel");
-        counterwheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
-        counterwheel.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
-        counterwheel.setMode(DcMotor.RunMode.RUN_USING_ENCODER);
         try {
             localizer = Constants.createLocalizer(hardwareMap);
         } catch (RuntimeException e) {
@@ -122,13 +121,12 @@ public class RobotTeleOp extends OpMode {
         scanner = new GoalScanner(hardwareMap, Constants.CAMERA_ENABLED_IN_MATCH);
 
         telemetry.addData("Outtake velocity", "%.0f ticks/s", () -> launcher.measuredVelocity());
-        telemetry.addData("Counterwheel velocity", "%.0f ticks/s", () -> counterwheel.getVelocity());
+        telemetry.addData("Counterwheel velocity", "%.0f ticks/s", () -> launcher.counterVelocity());
     }
 
     @Override
     public void init_loop() {
         launcher.sense();
-        scanner.update();
 
         GoalScanner.Alliance picked = alliance;
         if (gamepad1.x) {
@@ -148,6 +146,7 @@ public class RobotTeleOp extends OpMode {
         }
 
         Pose pose = updatePose();
+        scanner.update(pose);
         PanelsBridge.drawRobot(pose);
         telemetry.addData("Status", "Init - nothing is commanded until START");
         telemetry.addData("ALLIANCE", "%s   (gp1 X = BLUE, B = RED)", alliance);
@@ -187,12 +186,17 @@ public class RobotTeleOp extends OpMode {
 
     @Override
     public void loop() {
+        double loopNow = getRuntime();
+        if (lastLoopAt >= 0) {
+            loopMs += 0.1 * ((loopNow - lastLoopAt) * 1000.0 - loopMs);
+        }
+        lastLoopAt = loopNow;
         if (gamepad1.backWasPressed()) {
             resetPose();
         }
         Pose pose = updatePose();
         PanelsBridge.drawRobot(pose);
-        scanner.update();
+        scanner.update(pose);
 
         boolean slowTogglePressed = gamepad1.leftStickButtonWasPressed();
         boolean launcherTogglePressed = gamepad2.yWasPressed();
@@ -243,6 +247,9 @@ public class RobotTeleOp extends OpMode {
         }
 
         GoalAim.Solution aim = pose != null && GoalAim.goalsConfirmed(alliance) ? GoalAim.solveUp(alliance, pose, scanner) : null;
+        if (aim != null && Constants.VISION_AIM_IN_TELEOP) {
+            aim = GoalAim.withVision(aim, pose, scanner);
+        }
         GoalAim.Solution shotGoal = aim != null ? aim : pose != null ? GoalAim.solveUp(alliance, pose, scanner) : null;
         ShotZones.Result zone = shotGoal != null ? ShotZones.lookup(shotGoal.distance) : null;
         boolean aiming = aimHeld && aim != null;
@@ -268,7 +275,6 @@ public class RobotTeleOp extends OpMode {
         boolean wantsToShoot = rightTriggerLatched || singleTriggerLatched || aimHeld || gamepad2.x;
         overshootNow = overshoot(baseVelocity + velocityTrim, wantsToShoot);
         launcher.setTargetVelocity(baseVelocity + velocityTrim + holdBoost + overshootNow);
-        counterwheelOn = launcher.state() != Launcher.State.OFF;
 
         if (aimHeld && !wasAimHeld) {
             burstThisHold = launcher.queuedShots() > 0 || launcher.isBusy();
@@ -322,7 +328,7 @@ public class RobotTeleOp extends OpMode {
         if (!reversing && (launcher.isFeeding() || gamepad2.x)) {
             intakePower = Constants.INTAKE_POWER;
         }
-        intake.setPower(intakePower);
+        writeCached(4, intake, null, intakePower, false);
 
         double transferPower;
         if (reversing) {
@@ -332,7 +338,7 @@ public class RobotTeleOp extends OpMode {
         }
         launcher.setStagingTransferPower(transferPower);
 
-        flowerIntake.setPosition(Constants.FLOWER_POSITIONS[flowerIndex]);
+        writeCached(5, null, flowerIntake, Constants.FLOWER_POSITIONS[flowerIndex], false);
         launcher.update();
         updateShotLog(shotGoal);
 
@@ -347,12 +353,11 @@ public class RobotTeleOp extends OpMode {
 
     @Override
     public void stop() {
+        Arrays.fill(writtenAt, -1.0);
         drive(0.0, 0.0, 0.0, 1.0, 0.0);
         intake.setPower(0.0);
         launcher.shutdown();
         scanner.close();
-        counterwheel.setVelocity(0.0);
-        counterwheel.setPower(0.0);
     }
 
     private String goalViewText() {
@@ -456,10 +461,24 @@ public class RobotTeleOp extends OpMode {
         powers[3] = powers[3] * scale - aimYaw;
         normalize(powers);
 
-        leftFront.setPower(powers[0]);
-        leftBack.setPower(powers[1]);
-        rightFront.setPower(powers[2]);
-        rightBack.setPower(powers[3]);
+        writeCached(0, leftFront, null, powers[0], false);
+        writeCached(1, leftBack, null, powers[1], false);
+        writeCached(2, rightFront, null, powers[2], false);
+        writeCached(3, rightBack, null, powers[3], false);
+    }
+
+    private void writeCached(int slot, DcMotor motor, Servo servo, double value, boolean force) {
+        double now = getRuntime();
+        if (!force && value == lastWritten[slot] && writtenAt[slot] >= 0 && now - writtenAt[slot] < REWRITE_SECONDS) {
+            return;
+        }
+        if (motor != null) {
+            motor.setPower(value);
+        } else if (servo != null) {
+            servo.setPosition(value);
+        }
+        lastWritten[slot] = value;
+        writtenAt[slot] = now;
     }
 
     private static void normalize(double[] powers) {
@@ -520,7 +539,11 @@ public class RobotTeleOp extends OpMode {
         if (!GoalAim.goalsConfirmed(alliance)) {
             telemetry.addLine("!! " + alliance + " GOAL POINTS NOT CONFIRMED - auto aim off (zone velocity still on)");
         } else {
-            telemetry.addData("Goal", GoalAim.solveUp(alliance, pose, scanner).summary(pose));
+            GoalAim.Solution goal = GoalAim.solveUp(alliance, pose, scanner);
+            if (Constants.VISION_AIM_IN_TELEOP) {
+                goal = GoalAim.withVision(goal, pose, scanner);
+            }
+            telemetry.addData("Goal", goal.summary(pose));
         }
         String zonesProblem = GoalAim.shotZonesProblem();
         if (zonesProblem != null) {
@@ -533,6 +556,7 @@ public class RobotTeleOp extends OpMode {
     private void addTelemetry(Pose pose, ShotZones.Result zone, boolean aiming, boolean aligned,
                               double baseVelocity, double intakePower, double transferPower) {
         launcher.addTelemetry(telemetry);
+        telemetry.addData("Loop", "%.0f ms%s", loopMs, loopMs > 35.0 ? "  !! slow - rapid fire may double feed" : "");
         addPoseTelemetry(pose);
         telemetry.addData("Fire (gp1 RT)", rightTriggerLatched ? launcher.statusText() : "released");
         if (overshootNow > 0) {
@@ -543,7 +567,7 @@ public class RobotTeleOp extends OpMode {
         telemetry.addData("Goal (camera)", goalViewText());
         if (zone != null) {
             telemetry.addData("Zone", zone.describe());
-            telemetry.addData("Zone velocity", "%.0f  trim %+.0f  burst +%.0f when firing 3",
+            telemetry.addData("Zone velocity", "%.0f  trim %+.0f  burst +%.0f",
                     baseVelocity, velocityTrim, launcher.burstBoost);
         } else {
             telemetry.addData("Zone velocity", "no pose - default %.0f  trim %+.0f", baseVelocity, velocityTrim);
@@ -565,8 +589,7 @@ public class RobotTeleOp extends OpMode {
         telemetry.addData("Slow mode", slowMode ? String.format("ON  %.2f", SLOW_SCALE) : "OFF");
         telemetry.addLine("gp1 RB hold = aim + fire 3   gp1 BACK = re-zero at start pose");
         telemetry.addLine("gp1 RT hold = fire one ball each time the wheel is at speed   gp2 LT fire 1   gp1 LB cancel   gp2 Y launcher   gp2 X hold = open blocker");
-        telemetry.addData("Counterwheel", "%s  %.0f / %.0f ticks/s",
-        counterwheelOn ? "ON" : "OFF", counterwheel.getVelocity(), counterwheelRatio * (baseVelocity + velocityTrim));
+        telemetry.addData("Camera", scanner.isAvailable() ? scanner.cameraState() : "NOT AVAILABLE  " + scanner.fault());
     }
 
     private DcMotor initMotor(String name, boolean left) {

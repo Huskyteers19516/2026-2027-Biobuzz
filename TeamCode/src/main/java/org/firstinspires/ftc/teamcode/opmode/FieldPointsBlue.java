@@ -38,6 +38,13 @@ public class FieldPointsBlue {
 
     public static final Pose PARK_POSE = new Pose(131.1, 36.5, Math.toRadians(270.0));
 
+    public static final boolean FAR_START_CONFIRMED = true;
+    public static final Pose FAR_START = LOW_START;
+    public static final Pose FAR_SHOOT = LOW_SHOOT;
+    public static final Pose FAR_PARK_VIA_1 = new Pose(104.0, 23.4, Math.toRadians(90.0));
+    public static final Pose FAR_PARK_VIA_2 = new Pose(124.0, 25.7, Math.toRadians(90.0));
+    public static final Pose FAR_PARK = new Pose(LOW_PARK.x(), LOW_PARK.y(), LOW_SHOOT.heading());
+
     public static final boolean GOALS_CONFIRMED = true;
     public static final Pose GOAL_SCORING = new Pose(84.75, 86.0, Math.toRadians(90.0));
     public static final Pose GOAL_AUDIENCE = new Pose(84.75, 58.0, Math.toRadians(270.0));

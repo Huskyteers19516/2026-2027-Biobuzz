@@ -4,6 +4,11 @@ import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.ANGLE_1;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.ANGLE_2;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.ANGLE_3;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.ANGLE_4;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FAR_PARK;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FAR_PARK_VIA_1;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FAR_PARK_VIA_2;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FAR_SHOOT;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FAR_START;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_1;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_1_END;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_1_START;
@@ -74,6 +79,8 @@ public final class AutoLibrary {
         rackPaths();
         flowerStraddlePaths();
         lowSidePaths();
+        farSidePaths();
+        checkDuplicates();
     }
 
     private void startPaths() {
@@ -246,6 +253,17 @@ public final class AutoLibrary {
         path(172, TOP_SHOOT, LOW_PARK).via(TOP_PARK_VIA_1, TOP_PARK_VIA_2);
     }
 
+    private void farSidePaths() {
+        section("Far side: shoot at the far goal, flower 2, cross around the hive");
+        path(181, FAR_START, FAR_SHOOT);
+        path(182, FAR_SHOOT, FLOWER_2_START);
+        path(183, FLOWER_2_END, FAR_SHOOT);
+        path(184, FAR_SHOOT, FAR_PARK).via(FAR_PARK_VIA_1, FAR_PARK_VIA_2);
+        path(185, SHOOT_1, FLOWER_2_START).via(ANGLE_1, ANGLE_2);
+        path(186, FAR_SHOOT, FLOWER_1_START).via(ANGLE_2);
+        path(187, FAR_SHOOT, PARK).via(ANGLE_2);
+    }
+
     public static synchronized AutoLibrary get() {
         if (instance == null) {
             instance = new AutoLibrary();
@@ -280,16 +298,23 @@ public final class AutoLibrary {
         if (byNumber.containsKey(number)) {
             throw new IllegalStateException("AutoLibrary uses #" + number + " twice");
         }
-        for (Leg other : ordered) {
-            if (other.from == from && other.to == to) {
-                throw new IllegalStateException("AutoLibrary #" + other.number + " and #" + number
-                        + " are both " + from + " -> " + to);
-            }
-        }
         Leg leg = new Leg(number, section, from, to);
         byNumber.put(number, leg);
         ordered.add(leg);
         return leg;
+    }
+
+    private void checkDuplicates() {
+        for (int i = 0; i < ordered.size(); i++) {
+            for (int j = i + 1; j < ordered.size(); j++) {
+                Leg a = ordered.get(i);
+                Leg b = ordered.get(j);
+                if (a.spots().equals(b.spots())) {
+                    throw new IllegalStateException("AutoLibrary #" + a.number + " and #" + b.number
+                            + " are both " + a.describe());
+                }
+            }
+        }
     }
 
     public static final class Leg {

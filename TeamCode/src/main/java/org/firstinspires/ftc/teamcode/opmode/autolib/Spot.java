@@ -11,6 +11,12 @@ public enum Spot {
 
     START(FieldPoints.START_POSE, FieldPointsBlue.START_POSE, false),
 
+    FAR_START(FieldPoints.FAR_START, FieldPointsBlue.FAR_START, false, true),
+    FAR_SHOOT(FieldPoints.FAR_SHOOT, FieldPointsBlue.FAR_SHOOT, false),
+    FAR_PARK_VIA_1(FieldPoints.FAR_PARK_VIA_1, FieldPointsBlue.FAR_PARK_VIA_1, false),
+    FAR_PARK_VIA_2(FieldPoints.FAR_PARK_VIA_2, FieldPointsBlue.FAR_PARK_VIA_2, false),
+    FAR_PARK(FieldPoints.FAR_PARK, FieldPointsBlue.FAR_PARK, false),
+
     SHOOT_1(FieldPoints.SHOOT_POSE_1, FieldPointsBlue.SHOOT_POSE_1, false),
     SHOOT_2(FieldPoints.SHOOT_POSE_2, FieldPointsBlue.SHOOT_POSE_2, false),
 
@@ -56,11 +62,17 @@ public enum Spot {
     private final Pose red;
     private final Pose blue;
     private final boolean parkRoutePoint;
+    private final boolean farStartPoint;
 
     Spot(Pose red, Pose blue, boolean parkRoutePoint) {
+        this(red, blue, parkRoutePoint, false);
+    }
+
+    Spot(Pose red, Pose blue, boolean parkRoutePoint, boolean farStartPoint) {
         this.red = red;
         this.blue = blue;
         this.parkRoutePoint = parkRoutePoint;
+        this.farStartPoint = farStartPoint;
     }
 
     public Pose pose(GoalScanner.Alliance alliance) {
@@ -69,6 +81,12 @@ public enum Spot {
 
     public boolean confirmed(GoalScanner.Alliance alliance) {
         boolean isBlue = GoalAim.isBlue(alliance);
+        if (farStartPoint) {
+            boolean farOk = isBlue ? FieldPointsBlue.FAR_START_CONFIRMED : FieldPoints.FAR_START_CONFIRMED;
+            if (!farOk) {
+                return false;
+            }
+        }
         if (parkRoutePoint) {
             return isBlue ? FieldPointsBlue.PARK_ROUTE_CONFIRMED : FieldPoints.PARK_ROUTE_CONFIRMED;
         }
@@ -76,6 +94,9 @@ public enum Spot {
     }
 
     public String confirmFlag() {
+        if (farStartPoint) {
+            return "FAR_START_CONFIRMED";
+        }
         return parkRoutePoint ? "PARK_ROUTE_CONFIRMED" : "POINTS_CONFIRMED";
     }
 

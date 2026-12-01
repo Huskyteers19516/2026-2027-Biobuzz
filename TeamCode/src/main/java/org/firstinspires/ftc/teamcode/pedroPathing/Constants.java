@@ -67,7 +67,12 @@ public class Constants {
     public static double AIM_TOLERANCE_DEGREES = 2.0;
     public static double AIM_SETTLE_SECONDS = 0.15;
 
-    public static final boolean CAMERA_ENABLED_IN_MATCH = false;
+    public static boolean CAMERA_ENABLED_IN_MATCH = true;
+    public static boolean VISION_AIM_IN_TELEOP = true;
+    public static boolean VISION_DISTANCE_FOR_VELOCITY = false;
+    public static double VISION_MAX_SPREAD_INCHES = 3.0;
+    public static double VISION_MAX_GOAL_DISAGREEMENT_INCHES = 18.0;
+    public static double VISION_MAX_AIM_CORRECTION_DEGREES = 8.0;
     public static final boolean GOAL_CHECK_CALIBRATED = false;
     public static double CAMERA_ROLL_OFFSET_DEGREES = 0.0;
     public static double GOAL_UP_MAX_ABS_ROLL_DEGREES = 90.0;

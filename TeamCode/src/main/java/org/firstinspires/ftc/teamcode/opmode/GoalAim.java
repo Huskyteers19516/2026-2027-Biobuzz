@@ -15,14 +15,26 @@ public final class GoalAim {
         public final double entryAngleDegrees;
         public final boolean inEntryAngle;
         public final double velocity;
+        public final boolean fromVision;
+        public final GoalScanner.Estimate vision;
 
         Solution(String goalName, Pose goal, Pose robot) {
+            this(goalName, goal, robot, null);
+        }
+
+        Solution(String goalName, Pose goal, Pose robot, GoalScanner.Estimate vision) {
             this.goalName = goalName;
             this.goal = goal;
+            this.vision = vision;
+            this.fromVision = vision != null;
             double dx = goal.x() - robot.x();
             double dy = goal.y() - robot.y();
-            heading = normalizeRadians(Math.atan2(dy, dx) + Math.toRadians(Constants.SHOOTER_HEADING_OFFSET_DEGREES));
-            distance = Math.hypot(dx, dy);
+            double aimX = fromVision ? vision.x : goal.x();
+            double aimY = fromVision ? vision.y : goal.y();
+            double ax = aimX - robot.x();
+            double ay = aimY - robot.y();
+            heading = normalizeRadians(Math.atan2(ay, ax) + Math.toRadians(Constants.SHOOTER_HEADING_OFFSET_DEGREES));
+            distance = fromVision && Constants.VISION_DISTANCE_FOR_VELOCITY ? Math.hypot(ax, ay) : Math.hypot(dx, dy);
             entryAngleDegrees = Math.abs(Math.toDegrees(normalizeRadians(Math.atan2(-dy, -dx) - goal.heading())));
             inEntryAngle = entryAngleDegrees <= Constants.MAX_GOAL_ENTRY_ANGLE_DEGREES;
             velocity = velocityForDistance(distance);
@@ -33,10 +45,39 @@ public final class GoalAim {
         }
 
         public String summary(Pose robot) {
-            return String.format("%s  dist %.1f in  turn %+.1f deg  entry %.0f deg%s",
+            return String.format("%s  dist %.1f in  turn %+.1f deg  entry %.0f deg%s%s",
                     goalName, distance, Math.toDegrees(headingError(robot)), entryAngleDegrees,
-                    inEntryAngle ? "" : "  BAD ANGLE");
+                    inEntryAngle ? "" : "  BAD ANGLE",
+                    fromVision ? String.format("  CAMERA (%d frames, off map %.1f in)", vision.samples,
+                            Math.hypot(vision.x - goal.x(), vision.y - goal.y())) : "  pose only");
         }
+    }
+
+    public static Solution withVision(Solution base, Pose robot, GoalScanner scanner) {
+        if (base == null || robot == null || scanner == null || !scanner.isAvailable()) {
+            return base;
+        }
+        GoalScanner.Estimate estimate = scanner.estimate(base.goalName);
+        if (!visionAgrees(estimate, base.goal, robot)) {
+            return base;
+        }
+        return new Solution(base.goalName, base.goal, robot, estimate);
+    }
+
+    public static boolean visionAgrees(GoalScanner.Estimate estimate, Pose goal, Pose robot) {
+        if (!visionAgrees(estimate, goal)) {
+            return false;
+        }
+        double mapHeading = Math.atan2(goal.y() - robot.y(), goal.x() - robot.x());
+        double visionHeading = Math.atan2(estimate.y - robot.y(), estimate.x - robot.x());
+        return Math.abs(Math.toDegrees(normalizeRadians(visionHeading - mapHeading)))
+                <= Constants.VISION_MAX_AIM_CORRECTION_DEGREES;
+    }
+
+    public static boolean visionAgrees(GoalScanner.Estimate estimate, Pose goal) {
+        return estimate != null
+                && estimate.spread <= Constants.VISION_MAX_SPREAD_INCHES
+                && Math.hypot(estimate.x - goal.x(), estimate.y - goal.y()) <= Constants.VISION_MAX_GOAL_DISAGREEMENT_INCHES;
     }
 
     private GoalAim() {

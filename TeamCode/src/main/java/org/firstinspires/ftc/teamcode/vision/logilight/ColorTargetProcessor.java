@@ -224,10 +224,11 @@ public final class ColorTargetProcessor implements VisionProcessor {
         int used = 0;
         TargetSort primarySort = null;
         List<ColorTarget> merged = new ArrayList<ColorTarget>();
-        for (ColorProfile profile : profiles) {
-            if (profile == null || !profile.enabled) {
+        for (ColorProfile live : profiles) {
+            if (live == null || !live.enabled) {
                 continue;
             }
+            ColorProfile profile = live.copy();
             if (primarySort == null) {
                 primarySort = profile.sort == null ? TargetSort.LARGEST : profile.sort;
             }
@@ -341,7 +342,7 @@ public final class ColorTargetProcessor implements VisionProcessor {
     }
 
     private void morph(int size, boolean erode) {
-        int kernelSize = Math.min(size, MAX_KERNEL_SIZE);
+        int kernelSize = oddKernel(size);
         if (kernelSize <= 1) {
             return;
         }

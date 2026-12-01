@@ -81,6 +81,9 @@ public final class LogiLight implements LogiOverlaySource {
     public static final double WATCHDOG_FRESH_FRAME_SECONDS = 0.5;
     public static final double WATCHDOG_SLOW_RETRY_SECONDS = 10.0;
     public static final long EXPOSURE_MODE_SETTLE_MS = 50L;
+    public static int MAX_CONTROL_RETRIES = 5;
+    public static int MAX_TAG_HAMMING = 1;
+    public static double MIN_TAG_DECISION_MARGIN = 10.0;
     public static final long CONTROL_SETTLE_MS = 20L;
     public static final double MIN_DECIMATION = 1.0;
     public static final double MAX_DECIMATION = 8.0;
@@ -151,6 +154,7 @@ public final class LogiLight implements LogiOverlaySource {
     private volatile ControlRequest appliedControls;
     private volatile int appliedControlsGeneration = -1;
     private volatile String controlStatus = "camera controls not applied yet";
+    private volatile int controlRetries = 0;
     private volatile CameraControlInfo controlInfo = CameraControlInfo.UNKNOWN;
     private volatile long lastControlInfoRequestNanos = 0L;
     private volatile String lastSnapshotPath = "";
@@ -1059,6 +1063,9 @@ public final class LogiLight implements LogiOverlaySource {
             f.name = clusterName(cluster.metadata);
         } else if (detection instanceof AprilTagSingleDetection) {
             AprilTagSingleDetection single = (AprilTagSingleDetection) detection;
+            if (single.hamming > MAX_TAG_HAMMING || single.decisionMargin < MIN_TAG_DECISION_MARGIN) {
+                return null;
+            }
             f.isCluster = false;
             f.id = single.id;
             f.hamming = single.hamming;
@@ -2015,13 +2022,17 @@ public final class LogiLight implements LogiOverlaySource {
         }
         try {
             ControlOutcome outcome = applyControlsNow(target.portal, request);
-            if (outcome.streaming) {
+            boolean giveUp = outcome.rejected && ++controlRetries >= MAX_CONTROL_RETRIES;
+            if (outcome.streaming && (!outcome.rejected || giveUp)) {
                 appliedControls = request;
                 appliedControlsGeneration = target.generation;
                 pendingControls.compareAndSet(request, null);
                 controlInfo = readControlInfo(target.portal);
+                controlRetries = 0;
             }
-            controlStatus = outcome.message;
+            controlStatus = outcome.rejected && !giveUp
+                    ? outcome.message + "  (retry " + controlRetries + "/" + MAX_CONTROL_RETRIES + ")"
+                    : outcome.message;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             controlStatus = "camera controls interrupted";
@@ -2148,13 +2159,17 @@ public final class LogiLight implements LogiOverlaySource {
             parts.add("!! focus " + describe(t));
         }
         StringBuilder message = new StringBuilder();
+        boolean rejected = false;
         for (String part : parts) {
             if (message.length() > 0) {
                 message.append("  ");
             }
             message.append(part);
+            if (part.startsWith("!! exposure") || part.startsWith("!! gain")) {
+                rejected = true;
+            }
         }
-        return new ControlOutcome(true, message.toString());
+        return new ControlOutcome(true, message.toString(), rejected);
     }
 
     private static ExposureControl.Mode pickAutoExposureMode(ExposureControl exposure) {
@@ -2547,10 +2562,16 @@ public final class LogiLight implements LogiOverlaySource {
     private static final class ControlOutcome {
         final boolean streaming;
         final String message;
+        final boolean rejected;
 
         ControlOutcome(boolean streaming, String message) {
+            this(streaming, message, false);
+        }
+
+        ControlOutcome(boolean streaming, String message, boolean rejected) {
             this.streaming = streaming;
             this.message = message;
+            this.rejected = rejected;
         }
     }
 
