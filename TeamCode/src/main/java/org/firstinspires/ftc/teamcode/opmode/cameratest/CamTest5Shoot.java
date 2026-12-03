@@ -35,9 +35,14 @@ public class CamTest5Shoot extends CameraTestBase {
     private boolean cameraMode = true;
     private boolean intakeOn = false;
     private boolean ltLatched = false;
-    private boolean rtLatched = false;
+    private double lockedVelocity = Double.NaN;
     private boolean firedThisPress = false;
     private double alignedSince = -1.0;
+    private double aimStartedAt = -1.0;
+    private double aimErrorDeg = Double.NaN;
+    private String fireReason = "";
+    private static final double AIM_GIVE_UP_SECONDS = 1.5;
+    private static final double AIM_GIVE_UP_DEGREES = 4.0;
     private boolean wasFeeding = false;
     private int lastAttempts = 0;
     private Snapshot feeding = null;
@@ -55,7 +60,7 @@ public class CamTest5Shoot extends CameraTestBase {
     protected String[] instructions() {
         return new String[]{
                 "gp1: sticks drive, LT intake on/off, LB reverse, Y = switch CAMERA / ODOMETRY aim",
-                "gp1 HOLD RB = aim then fire 1 ball when aligned.  gp1 RT = fire 1 now (no aim)",
+                "gp1 HOLD RB = aim then fire 1 ball when aligned.  gp1 HOLD RT = fire like Robot TeleOp (no aim)  gp1 HOLD X = blocker open",
                 "gp2 marks each shot: A IN  B miss LEFT  X miss RIGHT  Y SHORT  dpad UP LONG  dpad DOWN skip"};
     }
 
@@ -63,6 +68,7 @@ public class CamTest5Shoot extends CameraTestBase {
     protected void testInit() {
         launcher = new Launcher(hardwareMap);
         launcher.setQueueExpireSeconds(Launcher.TELEOP_QUEUE_EXPIRE_SECONDS);
+        launcher.setReadyTimeoutSeconds(Launcher.TELEOP_READY_TIMEOUT_SECONDS);
         intake = hardwareMap.get(DcMotor.class, Constants.INTAKE);
         intake.setDirection(Constants.INTAKE_DIRECTION);
         intake.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);
@@ -82,21 +88,28 @@ public class CamTest5Shoot extends CameraTestBase {
         }
         ltLatched = ltNow;
         boolean rtNow = gamepad1.right_trigger > 0.5;
-        boolean rtPressed = rtNow && !rtLatched;
-        rtLatched = rtNow;
+        boolean manualOpen = gamepad1.x;
         boolean reversing = gamepad1.left_bumper;
         boolean aiming = gamepad1.right_bumper && pose != null;
 
         GoalAim.Solution odo = pose == null ? null : GoalAim.solveUp(alliance, pose, scanner);
         GoalAim.Solution aim = odo == null ? null : cameraMode ? GoalAim.withVision(odo, pose, scanner) : odo;
         double velocity = odo == null ? Launcher.DEFAULT_TARGET_VELOCITY : ShotZones.lookup(odo.distance).velocity;
-        launcher.setTargetVelocity(velocity);
+        boolean shotPending = rtNow || launcher.queuedShots() > 0 || launcher.isBusy() || (aiming && firedThisPress);
+        if (Double.isNaN(lockedVelocity) || !shotPending) {
+            lockedVelocity = velocity;
+        }
+        launcher.setTargetVelocity(lockedVelocity);
         launcher.spinUp();
 
         double yaw = 0.0;
         boolean aligned = false;
         if (aiming) {
+            if (aimStartedAt < 0) {
+                aimStartedAt = getRuntime();
+            }
             double err = aim.headingError(pose);
+            aimErrorDeg = Math.toDegrees(err);
             yaw = aimYaw(err);
             if (Math.abs(Math.toDegrees(err)) <= Constants.AIM_TOLERANCE_DEGREES) {
                 if (alignedSince < 0) {
@@ -109,25 +122,35 @@ public class CamTest5Shoot extends CameraTestBase {
             drive(0.0, 0.0, yaw);
         } else {
             alignedSince = -1.0;
+            aimStartedAt = -1.0;
+            aimErrorDeg = Double.NaN;
             firedThisPress = false;
             driveFromSticks(0.6, 0.0);
         }
+        boolean aimGaveUp = aiming && !aligned && aimStartedAt >= 0
+                && getRuntime() - aimStartedAt >= AIM_GIVE_UP_SECONDS && Math.abs(aimErrorDeg) <= AIM_GIVE_UP_DEGREES;
 
         if (reversing) {
             launcher.cancelShots();
-        } else if (aiming && aligned && !firedThisPress && launcher.queuedShots() == 0 && !launcher.isBusy()) {
+        } else if (aiming && (aligned || aimGaveUp) && !firedThisPress && launcher.queuedShots() == 0 && !launcher.isBusy()) {
             launcher.requestShots(1);
             firedThisPress = true;
-        } else if (rtPressed && launcher.queuedShots() == 0) {
-            launcher.requestShots(1);
+            fireReason = aligned ? "aligned" : String.format(Locale.US, "aim timeout at %+.1f deg", aimErrorDeg);
         }
+        if (rtNow && !reversing) {
+            fireReason = "RT hold (no aim)";
+        }
+        launcher.setFireAllowed(true);
+        launcher.setFiring(rtNow && !reversing);
+        launcher.setManualBlockerOpen(manualOpen && !reversing);
 
         double intakePower = reversing ? -1.0 : intakeOn ? 0.8 : 0.0;
-        if (!reversing && launcher.isFeeding()) {
+        if (!reversing && (launcher.isFeeding() || manualOpen)) {
             intakePower = Constants.INTAKE_POWER;
         }
         intake.setPower(intakePower);
-        launcher.setStagingTransferPower(reversing ? -Constants.TRANSFER_POWER : intakeOn ? Constants.TRANSFER_POWER : 0.0);
+        launcher.setStagingTransferPower(reversing ? -Constants.TRANSFER_POWER
+                : intakeOn || manualOpen ? Constants.TRANSFER_POWER : 0.0);
         launcher.update();
 
         if (launcher.isFeeding() && !wasFeeding) {
@@ -148,13 +171,18 @@ public class CamTest5Shoot extends CameraTestBase {
         if (aim != null) {
             telemetry.addData("Goal", aim.summary(pose));
         }
-        telemetry.addData("State", aiming ? (aligned ? (firedThisPress ? "FIRED - release RB" : "ALIGNED") : "turning") : "driving");
+        telemetry.addData("State", aiming ? (firedThisPress ? "shot requested (" + fireReason + ") - release RB"
+                : aligned ? "ALIGNED" : String.format(Locale.US, "turning  error %+.1f deg (fires anyway after %.1f s within %.0f deg)",
+                aimErrorDeg, AIM_GIVE_UP_SECONDS, AIM_GIVE_UP_DEGREES)) : "driving");
         telemetry.addData("Waiting for gp2 mark", "%d shot(s)%s", pending.size(),
                 pending.isEmpty() ? "" : String.format(Locale.US, "  oldest #%d (%s)", pending.peekFirst().shot == null ? 0 : pending.peekFirst().shot.number, pending.peekFirst().mode));
         telemetry.addData("Last mark", lastMark);
         telemetry.addData("CAMERA aim", tally(cameraTally));
         telemetry.addData("ODOMETRY aim", tally(odoTally));
         telemetry.addData("Intake", intakeOn ? "ON" : "OFF");
+        telemetry.addData("Launcher waiting on", "%s   target %.0f  measured %.0f  blocker %s",
+                launcher.waitingOn(), launcher.targetVelocity(), launcher.measuredVelocity(),
+                launcher.isFeeding() || manualOpen ? "OPEN" : "closed");
         launcher.addTelemetry(telemetry);
         telemetry.addData("Log", log.status());
     }

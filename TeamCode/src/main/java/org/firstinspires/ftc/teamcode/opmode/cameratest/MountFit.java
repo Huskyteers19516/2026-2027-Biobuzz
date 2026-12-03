@@ -66,6 +66,27 @@ public final class MountFit {
     }
 
     public Result fit(double yawLeftDegrees, double leftInches, double forwardInches) {
+        return fit(yawLeftDegrees, leftInches, forwardInches, true);
+    }
+
+    public double bearingErrorSpread() {
+        int n = samples.size();
+        if (n < 2) {
+            return 0.0;
+        }
+        double mean = 0.0;
+        for (Sample s : samples) {
+            mean += s.bearingError();
+        }
+        mean /= n;
+        double sq = 0.0;
+        for (Sample s : samples) {
+            sq += (s.bearingError() - mean) * (s.bearingError() - mean);
+        }
+        return Math.sqrt(sq / (n - 1));
+    }
+
+    public Result fit(double yawLeftDegrees, double leftInches, double forwardInches, boolean allowSideFit) {
         int n = samples.size();
         if (n == 0) {
             return null;
@@ -83,7 +104,7 @@ public final class MountFit {
         meanError /= n;
         ratio /= n;
 
-        boolean side = n >= 3 && maxD - minD >= MIN_DISTANCE_SPREAD_INCHES;
+        boolean side = allowSideFit && n >= 3 && maxD - minD >= MIN_DISTANCE_SPREAD_INCHES;
         double yaw = Math.toRadians(yawLeftDegrees);
         double dYaw = 0.0;
         double dLeft = 0.0;

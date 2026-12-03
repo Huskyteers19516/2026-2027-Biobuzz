@@ -1,5 +1,6 @@
 package org.firstinspires.ftc.teamcode.opmode;
 
+import android.graphics.Canvas;
 import android.util.Size;
 
 import com.bylazar.configurables.annotations.Configurable;
@@ -11,6 +12,9 @@ import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.Exposur
 import org.firstinspires.ftc.robotcore.external.hardware.camera.controls.GainControl;
 import org.firstinspires.ftc.robotcore.external.navigation.AngleUnit;
 import org.firstinspires.ftc.robotcore.external.navigation.DistanceUnit;
+import org.firstinspires.ftc.robotcore.internal.camera.calibration.CameraCalibration;
+import org.firstinspires.ftc.vision.VisionProcessor;
+import org.opencv.core.Mat;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 import org.firstinspires.ftc.vision.VisionPortal;
 import org.firstinspires.ftc.vision.apriltag.AprilTagClusterDetection;
@@ -212,6 +216,48 @@ public class GoalScanner {
 
     private VisionPortal visionPortal;
     private AprilTagProcessor aprilTag;
+    private volatile String lensNote = "not known yet (camera not started)";
+    private volatile double[] lensInUse = null;
+    private volatile boolean lensCalibrated = false;
+
+    private final class LensProbe implements VisionProcessor {
+        @Override
+        public void init(int width, int height, CameraCalibration calibration) {
+            if (LENS_FX > 0 && LENS_FY > 0 && LENS_CX > 0 && LENS_CY > 0) {
+                lensInUse = new double[]{LENS_FX, LENS_FY, LENS_CX, LENS_CY};
+                lensCalibrated = true;
+                lensNote = String.format(Locale.US, "YOUR values fx %.1f fy %.1f (GoalScanner.LENS_*)", LENS_FX, LENS_FY);
+            } else if (calibration == null || calibration.isDegenerate() || calibration.isFake()) {
+                lensInUse = new double[]{578.272, 578.272, width / 2, height / 2};
+                lensCalibrated = false;
+                lensNote = String.format(Locale.US,
+                        "!! NO lens calibration for this webcam at %dx%d - SDK guesses fx 578, distances may be scaled wrong", width, height);
+            } else if (calibration.resolutionScaledFrom != null) {
+                lensInUse = new double[]{calibration.focalLengthX, calibration.focalLengthY,
+                        calibration.principalPointX, calibration.principalPointY};
+                lensCalibrated = false;
+                lensNote = String.format(Locale.US, "SCALED calibration fx %.1f fy %.1f (from %dx%d) - may be off",
+                        calibration.focalLengthX, calibration.focalLengthY,
+                        calibration.resolutionScaledFrom.getWidth(), calibration.resolutionScaledFrom.getHeight());
+            } else {
+                lensInUse = new double[]{calibration.focalLengthX, calibration.focalLengthY,
+                        calibration.principalPointX, calibration.principalPointY};
+                lensCalibrated = true;
+                lensNote = String.format(Locale.US, "built-in calibration fx %.1f fy %.1f  OK",
+                        calibration.focalLengthX, calibration.focalLengthY);
+            }
+        }
+
+        @Override
+        public Object processFrame(Mat frame, long captureTimeNanos) {
+            return null;
+        }
+
+        @Override
+        public void onDrawFrame(Canvas canvas, int width, int height, float scaleBmpPxToCanvasPx,
+                                float scaleCanvasDensity, Object userContext) {
+        }
+    }
 
     private final Map<String, Sighting> latestByCluster = new LinkedHashMap<String, Sighting>();
     private final Map<String, ArrayDeque<Sighting>> historyByCluster = new LinkedHashMap<String, ArrayDeque<Sighting>>();
@@ -265,6 +311,7 @@ public class GoalScanner {
                     .enableLiveView(LIVE_VIEW)
                     .setAutoStopLiveView(true)
                     .addProcessor(aprilTag)
+                    .addProcessor(new LensProbe())
                     .build();
         } catch (Exception e) {
             aprilTag = null;
@@ -283,6 +330,19 @@ public class GoalScanner {
 
     public String controlNote() {
         return controlNote;
+    }
+
+    public String lensNote() {
+        return lensNote;
+    }
+
+    public double[] lensInUse() {
+        double[] lens = lensInUse;
+        return lens == null ? null : lens.clone();
+    }
+
+    public boolean lensCalibrated() {
+        return lensCalibrated;
     }
 
     public void update() {
@@ -603,6 +663,35 @@ public class GoalScanner {
         Sighting newest = good.get(0);
         return new Estimate(shortName, mx, my, good.size(), median(offsets),
                 newest.robotDistance, newest.robotBearing, newest.observedNanoTime);
+    }
+
+    public double[] robotFrameMedian(String shortName) {
+        ArrayDeque<Sighting> history = historyByCluster.get(shortName);
+        if (history == null || history.isEmpty()) {
+            return null;
+        }
+        long now = System.nanoTime();
+        List<Sighting> good = new ArrayList<Sighting>();
+        Iterator<Sighting> it = history.descendingIterator();
+        while (it.hasNext()) {
+            Sighting s = it.next();
+            if ((now - s.observedNanoTime) / 1_000_000L > ESTIMATE_WINDOW_MS) {
+                break;
+            }
+            if (s.isStrongEnough() && s.isSteady()) {
+                good.add(s);
+            }
+        }
+        if (good.isEmpty() || !good.get(0).isFresh()) {
+            return null;
+        }
+        double[] d = new double[good.size()];
+        double[] b = new double[good.size()];
+        for (int i = 0; i < good.size(); i++) {
+            d[i] = good.get(i).robotDistance;
+            b[i] = good.get(i).robotBearing;
+        }
+        return new double[]{median(d), median(b), good.size()};
     }
 
     public Estimate bestEstimateFor(Alliance alliance) {

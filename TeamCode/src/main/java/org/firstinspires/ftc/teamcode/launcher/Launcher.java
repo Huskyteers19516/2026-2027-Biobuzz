@@ -47,15 +47,17 @@ public class Launcher {
     public static final double HUB_D = 0.0;
     public static final double HUB_F = 0.0;
 
-    public static double DEFAULT_READY_TOLERANCE = 30.0;
+    public static double DEFAULT_READY_TOLERANCE = 40.0;
     public static double DEFAULT_READY_STABLE_SECONDS = 0.12;
     public static int READY_FILTER_SAMPLES = 3;
     public static double DEFAULT_SHOT_DETECT_DROP = 60.0;
     public static final int SHOT_DETECT_SAMPLES = 2;
     public static double BIG_DIP_FACTOR = 2.0;
+    public static double MIN_FEED_DETECT_SECONDS = 0.05;
     public static double DEFAULT_FEED_MAX_SECONDS = 0.8;
     public static final double MIN_FIRE_VELOCITY = 300.0;
     public static final double TELEOP_QUEUE_EXPIRE_SECONDS = 3.0;
+    public static double TELEOP_READY_TIMEOUT_SECONDS = 1.5;
     public static final int BURST_SIZE = 3;
     public static double DEFAULT_PENDING_STAGING_POWER = 0.4;
     public static double DEFAULT_BLOCKER_CLOSE_SECONDS = 0.15;
@@ -259,6 +261,9 @@ public class Launcher {
     private boolean counterReady = true;
     private boolean counterGateSkipped = false;
     private double mainReadySince = -1.0;
+    private double counterWaitSince = -1.0;
+    private boolean mainReadyNow = false;
+    private boolean inWindowNow = false;
     private final double[] velocitySamples = new double[8];
     private int velocitySampleCount = 0;
     private int velocitySampleIndex = 0;
@@ -579,8 +584,11 @@ public class Launcher {
         if (!enabled || encoderReversed || targetVelocity < MIN_FIRE_VELOCITY) {
             inWindowSince = -1.0;
             mainReadySince = -1.0;
+            counterWaitSince = -1.0;
             counterReady = true;
             counterGateSkipped = false;
+            mainReadyNow = false;
+            inWindowNow = false;
             ready = false;
             return;
         }
@@ -588,8 +596,8 @@ public class Launcher {
         if (encoderFault) {
             mainReady = now >= faultReadyAt;
         } else {
-            boolean inWindow = Math.abs(filteredVelocity - shotTargetVelocity()) <= readyTolerance
-                    && Math.abs(measured - shotTargetVelocity()) <= readyTolerance * 1.5;
+            boolean inWindow = Math.abs(filteredVelocity - shotTargetVelocity()) <= readyTolerance;
+            inWindowNow = inWindow;
             if (!inWindow) {
                 inWindowSince = -1.0;
             } else if (inWindowSince < 0) {
@@ -602,8 +610,16 @@ public class Launcher {
         } else if (mainReadySince < 0) {
             mainReadySince = now;
         }
+        mainReadyNow = mainReady;
         counterReady = counterAtSpeed();
-        counterGateSkipped = mainReady && !counterReady && now - mainReadySince >= COUNTER_READY_MAX_WAIT_SECONDS;
+        boolean wantShot = queuedShots > 0 || firingHeld;
+        if (!wantShot || counterReady) {
+            counterWaitSince = -1.0;
+        } else if (mainReady && counterWaitSince < 0) {
+            counterWaitSince = now;
+        }
+        counterGateSkipped = mainReady && !counterReady && counterWaitSince >= 0
+                && now - counterWaitSince >= COUNTER_READY_MAX_WAIT_SECONDS;
         ready = mainReady && (counterReady || counterGateSkipped);
         if (ready && spinUpSeconds < 0) {
             spinUpSeconds = now - enabledSince;
@@ -641,6 +657,10 @@ public class Launcher {
                 bigDip = BIG_DIP_FACTOR > 0 && counterMeasured <= shot.preCounterVelocity - counterDrop * BIG_DIP_FACTOR;
                 dip = counterMeasured <= shot.preCounterVelocity - counterDrop;
             } else {
+                bigDip = false;
+                dip = false;
+            }
+            if (feedTime < MIN_FEED_DETECT_SECONDS) {
                 bigDip = false;
                 dip = false;
             }
@@ -706,6 +726,7 @@ public class Launcher {
     }
 
     private void startFeed(boolean forced) {
+        counterWaitSince = -1.0;
         if (activeShot != null && !activeShot.complete) {
             activeShot.complete = true;
         }
@@ -1075,6 +1096,39 @@ public class Launcher {
         history.clear();
     }
 
+    public String waitingOn() {
+        if (!enabled) {
+            return "launcher is OFF";
+        }
+        if (encoderReversed) {
+            return "outtake encoder reads backwards";
+        }
+        if (targetVelocity < MIN_FIRE_VELOCITY) {
+            return "target velocity too low";
+        }
+        if (state == State.FEEDING || state == State.CLOSING) {
+            return "firing";
+        }
+        if (!fireAllowed) {
+            return "fire blocked (not aligned / goal facing down)";
+        }
+        if (encoderFault) {
+            return String.format("encoder fault - timed recovery %.1f s", Math.max(0.0, faultReadyAt - now));
+        }
+        if (!inWindowNow) {
+            return String.format("flywheel %+.0f from target (needs within +-%.0f)", filteredVelocity - shotTargetVelocity(), readyTolerance);
+        }
+        if (!mainReadyNow) {
+            return "flywheel settling";
+        }
+        if (!counterReady && !counterGateSkipped) {
+            double left = counterWaitSince < 0 ? COUNTER_READY_MAX_WAIT_SECONDS
+                    : COUNTER_READY_MAX_WAIT_SECONDS - (now - counterWaitSince);
+            return String.format("counter wheel %+.0f from target - fires anyway in %.1f s", counterMeasured - counterTarget, Math.max(0.0, left));
+        }
+        return ready ? "ready" : "waiting";
+    }
+
     public String statusText() {
         if (encoderReversed) {
             return "ENCODER REVERSED - MOTOR STOPPED";
@@ -1124,6 +1178,9 @@ public class Launcher {
                     power, boosting ? "  RECOVERY BOOST" : "", voltage);
         } else {
             telemetry.addData("Motor", "hub PIDF  battery %.1f V", voltage);
+        }
+        if ((queuedShots > 0 || firingHeld) && !ready) {
+            telemetry.addData("Waiting on", waitingOn());
         }
         telemetry.addData("Shots", "fired %d  queued %d%s%s",
                 shotsAttempted, queuedShots, firingHeld ? "  (holding fire)" : "",

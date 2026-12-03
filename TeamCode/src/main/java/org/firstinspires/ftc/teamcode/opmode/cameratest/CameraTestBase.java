@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.opmode.cameratest;
 
 import com.pedropathing.localization.Localizer;
+import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
@@ -14,7 +15,8 @@ import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 public abstract class CameraTestBase extends OpMode {
 
-    protected static final double STICK_DEADZONE = 0.05;
+    protected static final double STICK_DEADZONE = 0.12;
+    private static final double STATUS_READ_SECONDS = 0.5;
 
     protected GoalScanner scanner;
     protected Localizer localizer;
@@ -29,6 +31,12 @@ public abstract class CameraTestBase extends OpMode {
     private DcMotor rightBack;
     private double lastHeading = Double.NaN;
     private double lastHeadingAt = -1.0;
+    private GoBildaPinpointDriver pinpoint;
+    private String pinpointStatus = "not read yet";
+    private double statusReadAt = -1.0;
+    private Pose zeroPose = null;
+    private double zeroAt = 0.0;
+    private boolean sticksTouched = false;
 
     protected abstract String testName();
 
@@ -69,6 +77,12 @@ public abstract class CameraTestBase extends OpMode {
                     m.setPower(0.0);
                 }
             }
+        }
+        try {
+            pinpoint = hardwareMap.get(GoBildaPinpointDriver.class, Constants.PINPOINT_NAME);
+        } catch (RuntimeException e) {
+            pinpoint = null;
+            pinpointStatus = "not found";
         }
         scanner = new GoalScanner(hardwareMap, true);
         testInit();
@@ -117,6 +131,8 @@ public abstract class CameraTestBase extends OpMode {
             localizer.setPose(GoalAim.startPose(alliance));
         }
         lastHeading = Double.NaN;
+        zeroPose = null;
+        sticksTouched = false;
     }
 
     private void sense() {
@@ -126,6 +142,22 @@ public abstract class CameraTestBase extends OpMode {
             pose = localizer.pose();
         }
         double now = getRuntime();
+        if (pinpoint != null && (statusReadAt < 0 || now - statusReadAt >= STATUS_READ_SECONDS)) {
+            statusReadAt = now;
+            try {
+                pinpointStatus = pinpoint.getDeviceStatus().name();
+            } catch (RuntimeException e) {
+                pinpointStatus = "read failed";
+            }
+        }
+        if (Math.abs(gamepad1.left_stick_x) > STICK_DEADZONE || Math.abs(gamepad1.left_stick_y) > STICK_DEADZONE
+                || Math.abs(gamepad1.right_stick_x) > STICK_DEADZONE) {
+            sticksTouched = true;
+        }
+        if (pose != null && zeroPose == null) {
+            zeroPose = pose;
+            zeroAt = now;
+        }
         if (pose != null) {
             if (!Double.isNaN(lastHeading) && now > lastHeadingAt) {
                 double rate = Math.toDegrees(GoalAim.normalizeRadians(pose.heading() - lastHeading)) / (now - lastHeadingAt);
@@ -148,6 +180,16 @@ public abstract class CameraTestBase extends OpMode {
             telemetry.addData("Pose", "NO LOCALIZER  %s", localizerFault);
         } else {
             telemetry.addData("Pose", "%s   turning %.0f deg/s", GoalAim.formatPose(pose), turnRateDegPerSec);
+            telemetry.addData("Pinpoint", "%s%s", pinpointStatus,
+                    "READY".equals(pinpointStatus) ? "" : "  !! must say READY - keep the robot still, or power-cycle it");
+            if (zeroPose != null) {
+                double moved = Math.hypot(pose.x() - zeroPose.x(), pose.y() - zeroPose.y());
+                double turned = Math.toDegrees(GoalAim.normalizeRadians(pose.heading() - zeroPose.heading()));
+                telemetry.addData("Pose drift", "%.2f in  %+.2f deg in %.0f s since zero (BACK)%s", moved, turned,
+                        getRuntime() - zeroAt,
+                        sticksTouched ? "  (sticks were used)"
+                                : moved > 0.5 || Math.abs(turned) > 1.0 ? "  !! robot not moved but pose changed" : "  OK");
+            }
         }
     }
 

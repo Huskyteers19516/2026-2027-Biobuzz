@@ -104,6 +104,7 @@ public class RobotTeleOp extends OpMode {
         flowerIntake = hardwareMap.get(Servo.class, Constants.FLOWER_INTAKE);
         launcher = new Launcher(hardwareMap);
         launcher.setQueueExpireSeconds(Launcher.TELEOP_QUEUE_EXPIRE_SECONDS);
+        launcher.setReadyTimeoutSeconds(Launcher.TELEOP_READY_TIMEOUT_SECONDS);
         try {
             localizer = Constants.createLocalizer(hardwareMap);
         } catch (RuntimeException e) {
