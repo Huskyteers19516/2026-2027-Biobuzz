@@ -47,9 +47,16 @@ public class Launcher {
     public static final double HUB_D = 0.0;
     public static final double HUB_F = 0.0;
 
-    public static double DEFAULT_READY_TOLERANCE = 40.0;
+    public static double DEFAULT_READY_TOLERANCE = 30.0;
+    public static double READY_ABOVE_TOLERANCE = 12.0;
+    public static double READY_MAX_DRIFT = 15.0;
+    public static double BRAKE_ERROR = 50.0;
+    public static double BRAKE_POWER = 0.25;
+    public static double FIRST_BALL_TRIM = -35.0;
+    public static double SECOND_BALL_TRIM = -20.0;
+    public static double SEQUENCE_RESET_SECONDS = 1.0;
     public static double DEFAULT_READY_STABLE_SECONDS = 0.12;
-    public static int READY_FILTER_SAMPLES = 3;
+    public static int READY_FILTER_SAMPLES = 4;
     public static double DEFAULT_SHOT_DETECT_DROP = 60.0;
     public static final int SHOT_DETECT_SAMPLES = 2;
     public static double BIG_DIP_FACTOR = 2.0;
@@ -73,8 +80,9 @@ public class Launcher {
     public static double COUNTER_KP = 0.0015;
     public static double COUNTER_KI = 0.0005;
     public static boolean COUNTER_WHEEL_READY_GATE = true;
-    public static double COUNTER_READY_TOLERANCE_FRACTION = 0.04;
-    public static double COUNTER_READY_MAX_WAIT_SECONDS = 0.5;
+    public static double COUNTER_READY_TOLERANCE_FRACTION = 0.03;
+    public static double COUNTER_READY_ABOVE_FRACTION = 0.015;
+    public static double COUNTER_READY_MAX_WAIT_SECONDS = 0.8;
 
     public static double AUTO_TARGET_VELOCITY = 1200.0;
     public static double AUTO_READY_TIMEOUT_SECONDS = 2.5;
@@ -190,6 +198,7 @@ public class Launcher {
     public double recoveryBoostEnter = RECOVERY_BOOST_ENTER;
     public double recoveryBoostExit = RECOVERY_BOOST_EXIT;
     public double readyTolerance = DEFAULT_READY_TOLERANCE;
+    public double readyAboveTolerance = READY_ABOVE_TOLERANCE;
     public double readyStableSeconds = DEFAULT_READY_STABLE_SECONDS;
     public double shotDetectDrop = DEFAULT_SHOT_DETECT_DROP;
     public double feedMaxSeconds = DEFAULT_FEED_MAX_SECONDS;
@@ -206,6 +215,9 @@ public class Launcher {
     public double queueExpireSeconds = Double.POSITIVE_INFINITY;
 
     private ControlMode controlMode;
+    public boolean sequenceTrim = false;
+    private int sequenceShots = 0;
+    private double lastWantAt = -1.0;
     private double targetVelocity = DEFAULT_TARGET_VELOCITY;
     private boolean enabled = false;
     private boolean firingHeld = false;
@@ -268,6 +280,11 @@ public class Launcher {
     private int velocitySampleCount = 0;
     private int velocitySampleIndex = 0;
     private double filteredVelocity = 0.0;
+    private final double[] counterSamples = new double[8];
+    private int counterSampleCount = 0;
+    private int counterSampleIndex = 0;
+    private double filteredCounter = 0.0;
+    private double windowStartVelocity = 0.0;
 
     private int shotsAttempted = 0;
     private int shotsDetected = 0;
@@ -368,10 +385,26 @@ public class Launcher {
     }
 
     public double shotTargetVelocity() {
+        double trim = ballTrim();
         if (!burstBoostActive()) {
-            return targetVelocity;
+            return Range.clip(targetVelocity + trim, MIN_TARGET_VELOCITY, MAX_TARGET_VELOCITY);
         }
-        return Range.clip(targetVelocity + burstBoost, MIN_TARGET_VELOCITY, MAX_TARGET_VELOCITY);
+        return Range.clip(targetVelocity + burstBoost + trim, MIN_TARGET_VELOCITY, MAX_TARGET_VELOCITY);
+    }
+
+    public double ballTrim() {
+        if (!sequenceTrim) {
+            return 0.0;
+        }
+        int index = state == State.FEEDING ? sequenceShots - 1 : sequenceShots;
+        if (index <= 0) {
+            return FIRST_BALL_TRIM;
+        }
+        return index == 1 ? SECOND_BALL_TRIM : 0.0;
+    }
+
+    public int sequenceIndex() {
+        return sequenceShots;
     }
 
     public void spinUp() {
@@ -471,6 +504,7 @@ public class Launcher {
         measured = outtake.getVelocity();
         counterMeasured = counterWheel != null ? counterWheel.getVelocity() : 0.0;
         recordVelocity(measured);
+        recordCounter(counterMeasured);
         if (lastVoltageRead < 0 || now - lastVoltageRead >= VOLTAGE_READ_SECONDS) {
             readVoltage();
         }
@@ -487,6 +521,19 @@ public class Launcher {
             sum += velocitySamples[(velocitySampleIndex - i + velocitySamples.length) % velocitySamples.length];
         }
         filteredVelocity = sum / count;
+    }
+
+    private void recordCounter(double value) {
+        int size = Math.max(1, Math.min(counterSamples.length, READY_FILTER_SAMPLES));
+        counterSamples[counterSampleIndex % counterSamples.length] = value;
+        counterSampleIndex = (counterSampleIndex + 1) % counterSamples.length;
+        counterSampleCount = Math.min(counterSampleCount + 1, counterSamples.length);
+        int count = Math.min(size, counterSampleCount);
+        double sum = 0.0;
+        for (int i = 1; i <= count; i++) {
+            sum += counterSamples[(counterSampleIndex - i + counterSamples.length) % counterSamples.length];
+        }
+        filteredCounter = sum / count;
     }
 
     public void update() {
@@ -532,11 +579,12 @@ public class Launcher {
                 counterPower = Range.clip(feedforward, 0.0, 1.0);
             } else {
                 double error = counterTarget - counterMeasured;
-                if (Math.abs(error) <= INTEGRAL_ZONE * counterWheelRatio) {
+                if (!shotDisturbed() && Math.abs(error) <= INTEGRAL_ZONE * counterWheelRatio) {
                     counterIntegral = Range.clip(counterIntegral + COUNTER_KI * error * dt, -INTEGRAL_LIMIT, INTEGRAL_LIMIT);
                 }
+                double boostError = Math.min(error, counterTarget - filteredCounter);
                 if (recoveryBoost) {
-                    if (error > recoveryBoostEnter * counterWheelRatio) {
+                    if (boostError > recoveryBoostEnter * counterWheelRatio) {
                         counterBoosting = true;
                     } else if (error < recoveryBoostExit * counterWheelRatio) {
                         counterBoosting = false;
@@ -544,8 +592,13 @@ public class Launcher {
                 } else {
                     counterBoosting = false;
                 }
-                counterPower = counterBoosting ? 1.0
-                        : Range.clip(feedforward + COUNTER_KP * error + counterIntegral, 0.0, 1.0);
+                if (filteredCounter - counterTarget > BRAKE_ERROR * counterWheelRatio) {
+                    counterIntegral = Math.min(counterIntegral, 0.0);
+                    counterPower = -BRAKE_POWER;
+                } else {
+                    counterPower = counterBoosting ? 1.0
+                            : Range.clip(feedforward + COUNTER_KP * error + counterIntegral, 0.0, 1.0);
+                }
             }
         }
         if (stale(counterPower, lastCounterWritten, counterWrittenAt)) {
@@ -576,8 +629,10 @@ public class Launcher {
         if (counterWheel == null || !COUNTER_WHEEL_READY_GATE || counterFault || counterTarget <= 0.0) {
             return true;
         }
-        double tolerance = Math.max(readyTolerance, COUNTER_READY_TOLERANCE_FRACTION * counterTarget);
-        return Math.abs(counterMeasured - counterTarget) <= tolerance;
+        double below = Math.max(readyTolerance, COUNTER_READY_TOLERANCE_FRACTION * counterTarget);
+        double above = Math.max(readyAboveTolerance, COUNTER_READY_ABOVE_FRACTION * counterTarget);
+        double error = filteredCounter - counterTarget;
+        return error >= -below && error <= above;
     }
 
     private void updateReady() {
@@ -596,12 +651,14 @@ public class Launcher {
         if (encoderFault) {
             mainReady = now >= faultReadyAt;
         } else {
-            boolean inWindow = Math.abs(filteredVelocity - shotTargetVelocity()) <= readyTolerance;
+            double error = filteredVelocity - shotTargetVelocity();
+            boolean inWindow = error >= -readyTolerance && error <= readyAboveTolerance;
             inWindowNow = inWindow;
             if (!inWindow) {
                 inWindowSince = -1.0;
-            } else if (inWindowSince < 0) {
+            } else if (inWindowSince < 0 || Math.abs(filteredVelocity - windowStartVelocity) > READY_MAX_DRIFT) {
                 inWindowSince = now;
+                windowStartVelocity = filteredVelocity;
             }
             mainReady = inWindow && now - inWindowSince >= readyStableSeconds;
         }
@@ -652,6 +709,12 @@ public class Launcher {
             if (!encoderFault) {
                 bigDip = BIG_DIP_FACTOR > 0 && measured <= reference - shotDetectDrop * BIG_DIP_FACTOR;
                 dip = measured <= reference - shotDetectDrop;
+                if (counterWheel != null && !counterFault && shot.counterTarget > 0) {
+                    double counterReference = Math.min(shot.preCounterVelocity, shot.counterTarget);
+                    double counterDrop = shotDetectDrop * counterWheelRatio;
+                    bigDip = bigDip || (BIG_DIP_FACTOR > 0 && counterMeasured <= counterReference - counterDrop * BIG_DIP_FACTOR);
+                    dip = dip || counterMeasured <= counterReference - counterDrop;
+                }
             } else if (counterWheel != null && !counterFault && shot.preCounterVelocity > 0) {
                 double counterDrop = shotDetectDrop * counterWheelRatio;
                 bigDip = BIG_DIP_FACTOR > 0 && counterMeasured <= shot.preCounterVelocity - counterDrop * BIG_DIP_FACTOR;
@@ -702,6 +765,12 @@ public class Launcher {
             }
         }
         boolean wantShot = queuedShots > 0 || firingHeld;
+        if (wantShot || (activeShot != null && !activeShot.complete)) {
+            lastWantAt = now;
+        } else if (lastWantAt >= 0 && now - lastWantAt >= SEQUENCE_RESET_SECONDS) {
+            sequenceShots = 0;
+            lastWantAt = -1.0;
+        }
         if (!wantShot) {
             waitingSince = -1.0;
         } else if (waitingSince < 0) {
@@ -709,7 +778,7 @@ public class Launcher {
         }
 
         boolean canForce = !encoderReversed && targetVelocity >= MIN_FIRE_VELOCITY
-                && measured <= shotTargetVelocity() + readyTolerance;
+                && filteredVelocity <= shotTargetVelocity() + readyAboveTolerance;
         boolean timedOut = wantShot && canForce && now - waitingSince >= readyTimeoutSeconds;
         if (wantShot && fireAllowed && (ready || timedOut)) {
             startFeed(!ready || encoderFault);
@@ -763,6 +832,8 @@ public class Launcher {
         queuedAt = now;
         waitingSince = -1.0;
         detectCount = 0;
+        sequenceShots++;
+        lastWantAt = now;
         setState(State.FEEDING);
     }
 
@@ -871,12 +942,13 @@ public class Launcher {
             return;
         }
 
-        if (Math.abs(error) <= INTEGRAL_ZONE) {
+        if (!shotDisturbed() && Math.abs(error) <= INTEGRAL_ZONE) {
             integral = Range.clip(integral + kI * error * dt, -INTEGRAL_LIMIT, INTEGRAL_LIMIT);
         }
 
+        double boostError = Math.min(error, commandedVelocity - filteredVelocity);
         if (recoveryBoost) {
-            if (error > recoveryBoostEnter) {
+            if (boostError > recoveryBoostEnter) {
                 boosting = true;
             } else if (error < recoveryBoostExit) {
                 boosting = false;
@@ -885,8 +957,18 @@ public class Launcher {
             boosting = false;
         }
 
-        power = boosting ? 1.0 : Range.clip(feedforward + kP * error + integral, 0.0, 1.0);
+        if (filteredVelocity - commandedVelocity > BRAKE_ERROR) {
+            integral = Math.min(integral, 0.0);
+            boosting = false;
+            power = -BRAKE_POWER;
+        } else {
+            power = boosting ? 1.0 : Range.clip(feedforward + kP * error + integral, 0.0, 1.0);
+        }
         writePower(power);
+    }
+
+    private boolean shotDisturbed() {
+        return state == State.FEEDING || state == State.CLOSING || state == State.RECOVERING;
     }
 
     private void updateEncoderFault() {
@@ -1116,7 +1198,7 @@ public class Launcher {
             return String.format("encoder fault - timed recovery %.1f s", Math.max(0.0, faultReadyAt - now));
         }
         if (!inWindowNow) {
-            return String.format("flywheel %+.0f from target (needs within +-%.0f)", filteredVelocity - shotTargetVelocity(), readyTolerance);
+            return String.format("flywheel %+.0f from target (needs -%.0f to +%.0f)", filteredVelocity - shotTargetVelocity(), readyTolerance, readyAboveTolerance);
         }
         if (!mainReadyNow) {
             return "flywheel settling";
@@ -1181,6 +1263,10 @@ public class Launcher {
         }
         if ((queuedShots > 0 || firingHeld) && !ready) {
             telemetry.addData("Waiting on", waitingOn());
+        }
+        if (sequenceTrim) {
+            telemetry.addData("Ball trim", "next ball #%d  %+.0f ticks  (ball 1 %+.0f, ball 2 %+.0f, then 0)",
+                    sequenceShots + 1, ballTrim(), FIRST_BALL_TRIM, SECOND_BALL_TRIM);
         }
         telemetry.addData("Shots", "fired %d  queued %d%s%s",
                 shotsAttempted, queuedShots, firingHeld ? "  (holding fire)" : "",

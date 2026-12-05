@@ -10,8 +10,10 @@ import com.qualcomm.robotcore.hardware.Servo;
 import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.teamcode.launcher.Launcher;
+import org.firstinspires.ftc.teamcode.launcher.RangeShot;
 import org.firstinspires.ftc.teamcode.launcher.ShotLog;
 import org.firstinspires.ftc.teamcode.launcher.ShotZones;
+import org.firstinspires.ftc.teamcode.opmode.CenterAim;
 import org.firstinspires.ftc.teamcode.opmode.FieldPoints;
 import org.firstinspires.ftc.teamcode.opmode.GoalAim;
 import org.firstinspires.ftc.teamcode.opmode.GoalScanner;
@@ -20,6 +22,9 @@ import org.firstinspires.ftc.teamcode.panels.PanelsBridge;
 import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
 
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
 
 @Configurable
 @TeleOp(name = "Robot TeleOp", group = "Testing")
@@ -33,8 +38,8 @@ public class RobotTeleOp extends OpMode {
     public static double TELEOP_INTAKE_POWER = 0.8;
     public static double INTAKE_REVERSE_POWER = -1.0;
 
-    public static double OUTTAKE_SMALL_STEP = 100.0;
-    private static final double OUTTAKE_BIG_STEP = 500.0;
+    public static double OUTTAKE_SMALL_STEP = 25.0;
+    public static double OUTTAKE_BIG_STEP = 100.0;
     private static final int READY_RUMBLE_MS = 200;
     private static final double MAX_VELOCITY_TRIM = Launcher.MAX_TARGET_VELOCITY - Launcher.MIN_TARGET_VELOCITY;
 
@@ -66,11 +71,55 @@ public class RobotTeleOp extends OpMode {
     private double overshootPeakAt = -1.0;
     private double overshootNow = 0.0;
 
-    public static double START_OVERSHOOT = 200.0;
+    public static double START_OVERSHOOT = 0.0;
     public static double START_OVERSHOOT_DECAY_SECONDS = 2.0;
     public static double START_OVERSHOOT_MAX_CLIMB_SECONDS = 3.0;
 
+    public static double AIM_NUDGE_DEGREES = 0.5;
+    public static boolean AUTO_BACKUP = true;
+    public static double BACKUP_START_INCHES = 42.0;
+    public static double BACKUP_TARGET_INCHES = 46.0;
+    public static double BACKUP_MIN_POWER = 0.15;
+    public static double BACKUP_MAX_POWER = 0.4;
+    public static double BACKUP_GAIN = 0.05;
+    public static double BACKUP_MAX_SECONDS = 2.5;
+    private final CenterAim centerAim = new CenterAim();
+    private String aimCalMessage = "";
+
+    public static double RELOC_MIN_CHANGE_INCHES = 1.0;
+    public static double RELOC_MIN_CHANGE_DEGREES = 1.0;
+    public static double RELOC_AFTER_START_SECONDS = 2.0;
+    public static double SCAN_TURN_POWER = 0.25;
+    public static double SCAN_PAUSE_SECONDS = 0.6;
+    public static double SCAN_MAX_SECONDS = 10.0;
+    public static double SCAN_MAX_TURN_DEGREES = 400.0;
+    private boolean scanning = false;
+    private double scanStartedAt = -1.0;
+    private long scanStartNanos = 0L;
+    private double scanTurned = 0.0;
+    private double scanLastHeading = Double.NaN;
+    private double scanPausedUntil = -1.0;
+    private final Set<String> scanPaused = new HashSet<String>();
+    public static boolean CAMERA_FUSION = true;
+    public static double FUSION_PERIOD_SECONDS = 0.3;
+    public static double FUSION_GAIN = 0.6;
+    public static double FUSION_HEADING_GAIN = 0.5;
+    public static int FUSION_MIN_SAMPLES = 3;
+    public static double FUSION_MAX_TURN_RATE_DEG_PER_SEC = 60.0;
+    private static final long FRAME_IN_FLIGHT_NANOS = 150_000_000L;
+    private long fusionSinceNanos = 0L;
+    private double fusionLastAt = -1.0;
+    private int fusionCount = 0;
+    private String fusionMessage = "no goal seen yet";
+    private boolean cameraLocated = false;
+    private String relocMessage = "waiting to see a goal";
+    private double relocUntil = -1.0;
     private double velocityTrim = 0.0;
+    private boolean rangeMode = true;
+    private boolean trimResetLatched = false;
+    private double rangeVelocity = Double.NaN;
+    private double lockedBase = Double.NaN;
+    private double rangeDistance = Double.NaN;
     private int shotsLogged = 0;
     private double lastShotDistance = Double.NaN;
     private double lastShotVelocity = Double.NaN;
@@ -81,7 +130,11 @@ public class RobotTeleOp extends OpMode {
     private boolean autoBurstPending = false;
     private int autoBurstEndShot = 0;
     private boolean wasAimHeld = false;
-    private double alignedSince = -1.0;
+    private boolean backingUp = false;
+    private double backupStartedAt = -1.0;
+    private double backupAxial = 0.0;
+    private double backupLateral = 0.0;
+    private String backupMessage = "";
     private final double[] lastWritten = {Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN, Double.NaN};
     private final double[] writtenAt = {-1.0, -1.0, -1.0, -1.0, -1.0, -1.0};
     private static final double REWRITE_SECONDS = 0.25;
@@ -103,6 +156,7 @@ public class RobotTeleOp extends OpMode {
 
         flowerIntake = hardwareMap.get(Servo.class, Constants.FLOWER_INTAKE);
         launcher = new Launcher(hardwareMap);
+        launcher.sequenceTrim = true;
         launcher.setQueueExpireSeconds(Launcher.TELEOP_QUEUE_EXPIRE_SECONDS);
         launcher.setReadyTimeoutSeconds(Launcher.TELEOP_READY_TIMEOUT_SECONDS);
         try {
@@ -116,7 +170,7 @@ public class RobotTeleOp extends OpMode {
         Pose handoff = PoseHandoff.pose();
         poseFromAuto = handoff != null;
         if (localizer != null) {
-            localizer.setPose(poseFromAuto ? handoff : GoalAim.startPose(alliance));
+            localizer.setPose(poseFromAuto ? handoff : GoalAim.parkPose(alliance));
         }
 
         scanner = new GoalScanner(hardwareMap, Constants.CAMERA_ENABLED_IN_MATCH);
@@ -148,10 +202,14 @@ public class RobotTeleOp extends OpMode {
 
         Pose pose = updatePose();
         scanner.update(pose);
+        if (tryRelocalize(pose)) {
+            pose = updatePose();
+        }
         PanelsBridge.drawRobot(pose);
         telemetry.addData("Status", "Init - nothing is commanded until START");
         telemetry.addData("ALLIANCE", "%s   (gp1 X = BLUE, B = RED)", alliance);
-        telemetry.addData("Pose source", poseFromAuto ? "end of auto" : "start pose - put the robot on it, gp1 BACK = re-zero");
+        telemetry.addData("Pose source", poseSource());
+        telemetry.addData("Camera position", relocMessage);
         addPoseTelemetry(pose);
         telemetry.addData("Camera", scanner.isAvailable() ? scanner.cameraState() : "NOT AVAILABLE - goal check off  " + scanner.fault());
         telemetry.addLine("Spin the outtake wheel by hand: Outtake velocity must change.");
@@ -160,6 +218,10 @@ public class RobotTeleOp extends OpMode {
     @Override
     public void start() {
         PoseHandoff.clear();
+        fusionLastAt = -1.0;
+        fusionCount = 0;
+        markPoseJump();
+        relocUntil = getRuntime() + RELOC_AFTER_START_SECONDS;
         intakeOn = false;
         transferLatched = false;
         flowerIndex = Constants.FLOWER_START_INDEX;
@@ -168,10 +230,13 @@ public class RobotTeleOp extends OpMode {
         singleTriggerLatched = false;
         wasReady = false;
         velocityTrim = 0.0;
+        rangeMode = true;
+        trimResetLatched = false;
+        rangeVelocity = Double.NaN;
+        lockedBase = Double.NaN;
         burstThisHold = false;
         autoBurstPending = false;
         wasAimHeld = false;
-        alignedSince = -1.0;
         shotsLogged = launcher.shotsAttempted();
         lastShotNumber = -1;
         savedShotNumber = -1;
@@ -196,8 +261,32 @@ public class RobotTeleOp extends OpMode {
             resetPose();
         }
         Pose pose = updatePose();
-        PanelsBridge.drawRobot(pose);
         scanner.update(pose);
+        if (gamepad1.aWasPressed()) {
+            if (scanning) {
+                stopScan("spin scan cancelled (gp1 A)");
+            } else if (localizer != null && scanner.isAvailable()) {
+                scanning = true;
+                relocUntil = -1.0;
+                scanStartedAt = loopNow;
+                scanStartNanos = System.nanoTime();
+                scanTurned = 0.0;
+                scanLastHeading = Double.NaN;
+                scanPausedUntil = -1.0;
+                scanPaused.clear();
+                relocMessage = "SPIN SCAN: turning to find goals (gp1 A or sticks = cancel)";
+            } else {
+                relocMessage = "spin scan needs the camera and Pinpoint";
+            }
+        }
+        if (loopNow < relocUntil && tryRelocalize(pose)) {
+            pose = updatePose();
+            relocUntil = -1.0;
+        }
+        if (!scanning && !gamepad1.right_bumper && fuseCamera(pose, loopNow)) {
+            pose = updatePose();
+        }
+        PanelsBridge.drawRobot(pose);
 
         boolean slowTogglePressed = gamepad1.leftStickButtonWasPressed();
         boolean launcherTogglePressed = gamepad2.yWasPressed();
@@ -247,18 +336,59 @@ public class RobotTeleOp extends OpMode {
             flowerIndex = Math.max(flowerIndex - 1, 0);
         }
 
-        GoalAim.Solution aim = pose != null && GoalAim.goalsConfirmed(alliance) ? GoalAim.solveUp(alliance, pose, scanner) : null;
-        if (aim != null && Constants.VISION_AIM_IN_TELEOP) {
-            aim = GoalAim.withVision(aim, pose, scanner);
+        if (gamepad1.yWasPressed()) {
+            aimCalMessage = CenterAim.calibrate(scanner, alliance);
+        }
+        if (gamepad1.dpadRightWasPressed()) {
+            aimCalMessage = "shots move RIGHT: " + CenterAim.nudge(AIM_NUDGE_DEGREES);
+        }
+        if (gamepad1.dpadLeftWasPressed()) {
+            aimCalMessage = "shots move LEFT: " + CenterAim.nudge(-AIM_NUDGE_DEGREES);
+        }
+        if (aimHeld && !wasAimHeld) {
+            centerAim.start();
+        }
+        double aimYaw = 0.0;
+        boolean aligned = false;
+        GoalAim.Solution aim = null;
+        if (pose != null && GoalAim.goalsConfirmed(alliance)) {
+            if (aimHeld) {
+                aimYaw = centerAim.update(pose, scanner, alliance);
+                aligned = centerAim.locked();
+                aim = centerAim.goalName() == null ? null : GoalAim.solveNamed(alliance, pose, centerAim.goalName());
+            } else {
+                aim = GoalAim.solveUp(alliance, pose, scanner);
+                if (Constants.VISION_AIM_IN_TELEOP) {
+                    aim = GoalAim.withVision(aim, pose, scanner);
+                }
+            }
         }
         GoalAim.Solution shotGoal = aim != null ? aim : pose != null ? GoalAim.solveUp(alliance, pose, scanner) : null;
         ShotZones.Result zone = shotGoal != null ? ShotZones.lookup(shotGoal.distance) : null;
         boolean aiming = aimHeld && aim != null;
-        boolean aligned = updateAlignment(aiming, aim, pose);
+        updateBackup(pose, aiming ? aim.goalName : null, aiming, getRuntime());
         goalView = aiming ? scanner.goalView(aim.goalName) : scanner.facingView(alliance);
         boolean goalBlocked = scanner.blocksShot(goalView);
 
-        double baseVelocity = zone != null ? zone.velocity : Launcher.DEFAULT_TARGET_VELOCITY;
+        if (gamepad2.leftStickButtonWasPressed()) {
+            rangeMode = !rangeMode;
+            rangeVelocity = Double.NaN;
+        }
+        boolean trimResetNow = gamepad2.right_trigger >= TRIGGER_PRESS_THRESHOLD;
+        if (trimResetNow && !trimResetLatched) {
+            velocityTrim = 0.0;
+        }
+        trimResetLatched = trimResetNow;
+        rangeDistance = shotGoal != null ? shotGoal.distance : Double.NaN;
+        double rangeNow = rangeMode && shotGoal != null ? RangeShot.velocityFor(rangeDistance) : RangeShot.ANCHOR_VELOCITY;
+        if (Double.isNaN(rangeVelocity) || Math.abs(rangeNow - rangeVelocity) >= RangeShot.DEADBAND_TICKS) {
+            rangeVelocity = rangeNow;
+        }
+        boolean shotPending = rightTriggerLatched || launcher.queuedShots() > 0 || launcher.isBusy();
+        if (Double.isNaN(lockedBase) || !shotPending) {
+            lockedBase = rangeVelocity;
+        }
+        double baseVelocity = lockedBase;
         if (velocityUpPressed) {
             velocityTrim += OUTTAKE_SMALL_STEP;
         }
@@ -291,7 +421,7 @@ public class RobotTeleOp extends OpMode {
                 launcher.requestShots(1);
                 burstThisHold = aimHeld;
             }
-            if (aiming && aligned && aim.inEntryAngle && !goalBlocked && !burstThisHold && launcher.queuedShots() == 0) {
+            if (aiming && aligned && !backingUp && (aim.inEntryAngle || centerAim.cameraConfirmed()) && !goalBlocked && !burstThisHold && launcher.queuedShots() == 0) {
                 launcher.requestShots(Launcher.BURST_SIZE);
                 burstThisHold = true;
                 autoBurstPending = true;
@@ -310,15 +440,27 @@ public class RobotTeleOp extends OpMode {
             launcher.cancelShots();
             autoBurstPending = false;
         }
-        launcher.setFireAllowed((!aiming || aligned) && !goalBlocked);
+        launcher.setFireAllowed((!aiming || (aligned && !backingUp)) && !goalBlocked);
         boolean fireHeld = rightTriggerLatched && !reversing;
         launcher.setFiring(fireHeld);
         launcher.setManualBlockerOpen(gamepad2.x);
 
         double scale = slowMode ? SLOW_SCALE : 1.0;
         double manualYaw = aiming ? 0.0 : deadzone(gamepad1.right_stick_x);
-        double aimYaw = aiming ? aimTurnPower(aim, pose) : 0.0;
-        drive(deadzone(-gamepad1.left_stick_y), deadzone(gamepad1.left_stick_x), manualYaw, scale, aimYaw);
+        if (!aiming) {
+            aimYaw = 0.0;
+        }
+        if (scanning) {
+            drive(0.0, 0.0, 0.0, 1.0, updateScan(pose, loopNow));
+        } else {
+            double axial = deadzone(-gamepad1.left_stick_y);
+            double lateral = deadzone(gamepad1.left_stick_x);
+            if (backingUp && axial == 0.0 && lateral == 0.0) {
+                drive(backupAxial, backupLateral, 0.0, 1.0, aimYaw);
+            } else {
+                drive(axial, lateral, manualYaw, scale, aimYaw);
+            }
+        }
 
         double intakePower;
         if (reversing) {
@@ -393,11 +535,137 @@ public class RobotTeleOp extends OpMode {
         return localizer.pose();
     }
 
+    private String poseSource() {
+        if (cameraLocated) {
+            return "CAMERA (saw the goals)";
+        }
+        return poseFromAuto ? "end of auto - camera will correct it when it sees a goal"
+                : "PARK pose (default) - camera will correct it when it sees a goal, gp1 BACK = back to park pose";
+    }
+
+    private double updateScan(Pose pose, double now) {
+        if (pose == null) {
+            stopScan("spin scan stopped - no Pinpoint pose");
+            return 0.0;
+        }
+        if (Math.abs(gamepad1.left_stick_x) > 0.3 || Math.abs(gamepad1.left_stick_y) > 0.3
+                || Math.abs(gamepad1.right_stick_x) > 0.3) {
+            stopScan("spin scan cancelled (sticks moved)");
+            return 0.0;
+        }
+        if (!Double.isNaN(scanLastHeading)) {
+            scanTurned += Math.abs(Math.toDegrees(GoalAim.normalizeRadians(pose.heading() - scanLastHeading)));
+        }
+        scanLastHeading = pose.heading();
+        java.util.Map<String, Pose> goals = GoalAim.goalPoints();
+        GoalScanner.Relocalization fix = scanner.sweepFix(pose, goals, scanStartNanos);
+        if (fix != null && fix.goals >= 2) {
+            applyScan(pose, fix);
+            return 0.0;
+        }
+        if (scanTurned >= SCAN_MAX_TURN_DEGREES || now - scanStartedAt >= SCAN_MAX_SECONDS) {
+            if (fix != null) {
+                applyScan(pose, fix);
+            } else {
+                stopScan(String.format("spin scan found NO goal after %.0f deg - position not changed", scanTurned));
+            }
+            return 0.0;
+        }
+        for (String name : goals.keySet()) {
+            if (!scanPaused.contains(name) && scanner.usableSightingSince(name, scanStartNanos) != null) {
+                scanPaused.add(name);
+                scanPausedUntil = now + SCAN_PAUSE_SECONDS;
+            }
+        }
+        boolean paused = now < scanPausedUntil;
+        relocMessage = String.format("SPIN SCAN: %s  turned %.0f deg  goals locked %d  (gp1 A or sticks = cancel)",
+                paused ? "holding still on a goal" : "turning", scanTurned, fix == null ? 0 : fix.goals);
+        return paused ? 0.0 : SCAN_TURN_POWER;
+    }
+
+    private void applyScan(Pose pose, GoalScanner.Relocalization fix) {
+        double moved = Math.hypot(fix.pose.x() - pose.x(), fix.pose.y() - pose.y());
+        double turned = Math.toDegrees(GoalAim.normalizeRadians(fix.pose.heading() - pose.heading()));
+        localizer.setPose(fix.pose);
+        scanner.poseReset();
+        markPoseJump();
+        cameraLocated = true;
+        scanning = false;
+        relocMessage = String.format("SPIN SCAN DONE: moved %.1f in %+.1f deg  ->  %s", moved, turned, fix.describe());
+        gamepad1.rumble(300);
+    }
+
+    private void markPoseJump() {
+        fusionSinceNanos = System.nanoTime() + FRAME_IN_FLIGHT_NANOS;
+    }
+
+    private boolean fuseCamera(Pose pose, double now) {
+        if (!CAMERA_FUSION || localizer == null || pose == null || !scanner.isAvailable()) {
+            return false;
+        }
+        if (fusionLastAt >= 0 && now - fusionLastAt < FUSION_PERIOD_SECONDS) {
+            return false;
+        }
+        GoalScanner.Relocalization fix = scanner.sweepFix(pose, GoalAim.goalPoints(), fusionSinceNanos,
+                FUSION_MIN_SAMPLES, FUSION_MAX_TURN_RATE_DEG_PER_SEC);
+        if (fix == null) {
+            if (fusionLastAt >= 0) {
+                fusionMessage = String.format("odometry only for %.1f s (no goal in view)  %d camera fixes so far",
+                        now - fusionLastAt, fusionCount);
+            }
+            return false;
+        }
+        double ex = fix.pose.x() - pose.x();
+        double ey = fix.pose.y() - pose.y();
+        double eh = GoalAim.normalizeRadians(fix.pose.heading() - pose.heading());
+        double headingGain = fix.goals >= 2 ? FUSION_HEADING_GAIN : 0.0;
+        localizer.setPose(new Pose(pose.x() + FUSION_GAIN * ex, pose.y() + FUSION_GAIN * ey,
+                GoalAim.normalizeRadians(pose.heading() + headingGain * eh)));
+        markPoseJump();
+        fusionLastAt = now;
+        fusionCount++;
+        cameraLocated = true;
+        fusionMessage = String.format("CAMERA fusing: odometry was %.1f in %+.1f deg off  (%d goal%s, %d fixes)",
+                Math.hypot(ex, ey), Math.toDegrees(eh), fix.goals, fix.goals == 1 ? "" : "s", fusionCount);
+        return true;
+    }
+
+    private void stopScan(String message) {
+        scanning = false;
+        relocMessage = message;
+    }
+
+    private boolean tryRelocalize(Pose pose) {
+        if (localizer == null || !scanner.isAvailable()) {
+            return false;
+        }
+        GoalScanner.Relocalization found = scanner.relocalize(pose, GoalAim.goalPoints());
+        if (found == null) {
+            return false;
+        }
+        double moved = pose == null ? Double.POSITIVE_INFINITY : Math.hypot(found.pose.x() - pose.x(), found.pose.y() - pose.y());
+        double turned = pose == null ? Double.POSITIVE_INFINITY
+                : Math.abs(Math.toDegrees(GoalAim.normalizeRadians(found.pose.heading() - pose.heading())));
+        cameraLocated = true;
+        if (moved < RELOC_MIN_CHANGE_INCHES && turned < RELOC_MIN_CHANGE_DEGREES) {
+            relocMessage = "camera agrees  " + found.describe();
+            return false;
+        }
+        localizer.setPose(found.pose);
+        scanner.poseReset();
+        markPoseJump();
+        relocMessage = String.format("MOVED %.1f in %.1f deg  ->  %s", moved, turned, found.describe());
+        return true;
+    }
+
     private void resetPose() {
         if (localizer != null) {
-            localizer.setPose(GoalAim.startPose(alliance));
+            localizer.setPose(GoalAim.parkPose(alliance));
         }
+        scanner.poseReset();
         poseFromAuto = false;
+        cameraLocated = false;
+        relocMessage = "reset to park pose";
     }
 
     private void startOvershoot() {
@@ -427,25 +695,61 @@ public class RobotTeleOp extends OpMode {
         return START_OVERSHOOT * left;
     }
 
-    private boolean updateAlignment(boolean aiming, GoalAim.Solution aim, Pose pose) {
-        if (!aiming || Math.abs(Math.toDegrees(aim.headingError(pose))) > Constants.AIM_TOLERANCE_DEGREES) {
-            alignedSince = -1.0;
-            return false;
+    private double[] goalVector(Pose pose, String goalName) {
+        if (goalName == null) {
+            return null;
         }
-        if (alignedSince < 0) {
-            alignedSince = getRuntime();
+        GoalScanner.Sighting sight = scanner.latest(goalName);
+        if (sight != null && sight.isFresh() && sight.isStrongEnough()) {
+            return new double[]{sight.robotForward, sight.robotLeft, 1.0};
         }
-        return getRuntime() - alignedSince >= Constants.AIM_SETTLE_SECONDS;
+        Pose goal = pose == null ? null : GoalAim.goalPoints().get(goalName);
+        if (goal == null) {
+            return null;
+        }
+        double dx = goal.x() - pose.x();
+        double dy = goal.y() - pose.y();
+        double h = pose.heading();
+        return new double[]{dx * Math.cos(h) + dy * Math.sin(h), -dx * Math.sin(h) + dy * Math.cos(h), 0.0};
     }
 
-    private double aimTurnPower(GoalAim.Solution aim, Pose pose) {
-        double error = aim.headingError(pose);
-        if (Math.abs(Math.toDegrees(error)) <= Constants.AIM_TOLERANCE_DEGREES) {
-            return 0.0;
+    private void updateBackup(Pose pose, String goalName, boolean aiming, double now) {
+        if (!AUTO_BACKUP || !aiming) {
+            backingUp = false;
+            if (!aiming) {
+                backupMessage = "";
+            }
+            return;
         }
-        double power = Range.clip(Math.abs(error) * Constants.AIM_KP,
-                Constants.AIM_MIN_TURN_POWER, Constants.AIM_MAX_TURN_POWER);
-        return -Math.signum(error) * power;
+        double[] v = goalVector(pose, goalName);
+        double d = v == null ? Double.NaN : Math.hypot(v[0], v[1]);
+        if (Double.isNaN(d) || d < 1.0) {
+            if (backingUp) {
+                backingUp = false;
+                centerAim.start();
+                backupMessage = "lost the goal while backing up";
+            }
+            return;
+        }
+        if (!backingUp && d < BACKUP_START_INCHES && !launcher.isBusy() && launcher.queuedShots() == 0) {
+            backingUp = true;
+            backupStartedAt = now;
+        }
+        if (!backingUp) {
+            return;
+        }
+        if (d >= BACKUP_TARGET_INCHES || now - backupStartedAt >= BACKUP_MAX_SECONDS) {
+            backingUp = false;
+            centerAim.start();
+            backupMessage = String.format(Locale.US, "backed up to %.1f in%s", d,
+                    d >= BACKUP_TARGET_INCHES ? "" : " (time limit)");
+            return;
+        }
+        double power = Range.clip(BACKUP_MIN_POWER + BACKUP_GAIN * (BACKUP_TARGET_INCHES - d), BACKUP_MIN_POWER, BACKUP_MAX_POWER);
+        backupAxial = -v[0] / d * power;
+        backupLateral = v[1] / d * power;
+        backupMessage = String.format(Locale.US, "BACKING UP  %.1f in -> %.0f in  (%s)", d, BACKUP_TARGET_INCHES,
+                v[2] > 0 ? "camera" : "odometry");
     }
 
     private void drive(double axial, double lateral, double yaw, double scale, double aimYaw) {
@@ -538,7 +842,7 @@ public class RobotTeleOp extends OpMode {
         }
         telemetry.addData("Pose", GoalAim.formatPose(pose));
         if (!GoalAim.goalsConfirmed(alliance)) {
-            telemetry.addLine("!! " + alliance + " GOAL POINTS NOT CONFIRMED - auto aim off (zone velocity still on)");
+            telemetry.addLine("!! " + alliance + " GOAL POINTS NOT CONFIRMED - auto aim off (range velocity still on)");
         } else {
             GoalAim.Solution goal = GoalAim.solveUp(alliance, pose, scanner);
             if (Constants.VISION_AIM_IN_TELEOP) {
@@ -546,33 +850,38 @@ public class RobotTeleOp extends OpMode {
             }
             telemetry.addData("Goal", goal.summary(pose));
         }
-        String zonesProblem = GoalAim.shotZonesProblem();
-        if (zonesProblem != null) {
-            telemetry.addLine("!! shot zones: " + zonesProblem);
-        } else {
-            telemetry.addData("Shot zones", ShotZones.summary());
-        }
+        telemetry.addData("Range table", "%.0f in = %.0f ticks, closer %+.1f/in, farther %+.1f/in, tuned %.0f-%.0f in, auto back-up under %.0f in",
+                RangeShot.ANCHOR_INCHES, RangeShot.ANCHOR_VELOCITY, RangeShot.TICKS_PER_INCH, RangeShot.FAR_TICKS_PER_INCH,
+                RangeShot.MIN_INCHES, RangeShot.MAX_INCHES, BACKUP_START_INCHES);
     }
 
     private void addTelemetry(Pose pose, ShotZones.Result zone, boolean aiming, boolean aligned,
                               double baseVelocity, double intakePower, double transferPower) {
+        telemetry.addData("Range shot", "%s  dist %s  base %.0f  trim %+.0f  ->  %.0f ticks%s",
+                rangeMode ? "AUTO" : "FIXED",
+                Double.isNaN(rangeDistance) ? "no pose" : String.format("%.1f in%s", rangeDistance,
+                        RangeShot.outOfRange(rangeDistance) ? " (outside tuned range)" : ""),
+                baseVelocity, velocityTrim, baseVelocity + velocityTrim,
+                baseVelocity != rangeVelocity ? "  (locked while shooting)" : "");
+        telemetry.addLine(String.format("gp2 dpad UP/DOWN %+.0f/%.0f  RIGHT/LEFT %+.0f/%.0f  RT = trim 0  L-stick = AUTO/FIXED (%.0f)",
+                OUTTAKE_SMALL_STEP, -OUTTAKE_SMALL_STEP, OUTTAKE_BIG_STEP, -OUTTAKE_BIG_STEP, RangeShot.ANCHOR_VELOCITY));
         launcher.addTelemetry(telemetry);
         telemetry.addData("Loop", "%.0f ms%s", loopMs, loopMs > 35.0 ? "  !! slow - rapid fire may double feed" : "");
         addPoseTelemetry(pose);
+        telemetry.addData("Position", "%s  |  %s", poseSource(), relocMessage);
+        telemetry.addData("Camera fusion", CAMERA_FUSION ? fusionMessage : "OFF (RobotTeleOp.CAMERA_FUSION)");
         telemetry.addData("Fire (gp1 RT)", rightTriggerLatched ? launcher.statusText() : "released");
         if (overshootNow > 0) {
             telemetry.addData("Start overshoot", "+%.0f %s", overshootNow,
                     overshootPeakAt < 0 ? "climbing" : "coming down");
         }
-        telemetry.addData("Auto aim", aiming ? (aligned ? "ALIGNED" : "TURNING") : "off (hold gp1 RB)");
-        telemetry.addData("Goal (camera)", goalViewText());
-        if (zone != null) {
-            telemetry.addData("Zone", zone.describe());
-            telemetry.addData("Zone velocity", "%.0f  trim %+.0f  burst +%.0f",
-                    baseVelocity, velocityTrim, launcher.burstBoost);
-        } else {
-            telemetry.addData("Zone velocity", "no pose - default %.0f  trim %+.0f", baseVelocity, velocityTrim);
+        telemetry.addData("Auto aim", aiming ? centerAim.describe()
+                : String.format("off (hold gp1 RB)   aim offset %+.1f deg", CenterAim.AIM_OFFSET_DEGREES));
+        if (!backupMessage.isEmpty()) {
+            telemetry.addData("Auto back-up", backupMessage);
         }
+        telemetry.addData("Aim calibration", "gp1 Y = robot is centred, save it   gp1 dpad L/R = shots go left/right  %s", aimCalMessage);
+        telemetry.addData("Goal (camera)", goalViewText());
         if (Double.isNaN(lastShotDistance)) {
             telemetry.addData("BACK saves", "no shot to save yet");
         } else {
@@ -588,7 +897,7 @@ public class RobotTeleOp extends OpMode {
         telemetry.addData("Transfer", "latch %s  staging power %.2f",
                 transferLatched ? "ON" : "OFF", transferPower);
         telemetry.addData("Slow mode", slowMode ? String.format("ON  %.2f", SLOW_SCALE) : "OFF");
-        telemetry.addLine("gp1 RB hold = aim + fire 3   gp1 BACK = re-zero at start pose");
+        telemetry.addLine("gp1 RB hold = aim + fire 3   gp1 A = spin + camera finds position   gp1 BACK = re-zero at park pose");
         telemetry.addLine("gp1 RT hold = fire one ball each time the wheel is at speed   gp2 LT fire 1   gp1 LB cancel   gp2 Y launcher   gp2 X hold = open blocker");
         telemetry.addData("Camera", scanner.isAvailable() ? scanner.cameraState() : "NOT AVAILABLE  " + scanner.fault());
     }

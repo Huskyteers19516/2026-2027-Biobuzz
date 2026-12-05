@@ -95,6 +95,19 @@ public final class GoalAim {
         return isBlue(alliance) ? FieldPointsBlue.START_POSE : FieldPoints.START_POSE;
     }
 
+    public static Pose parkPose(GoalScanner.Alliance alliance) {
+        return isBlue(alliance) ? FieldPointsBlue.PARK_POSE : FieldPoints.PARK_POSE;
+    }
+
+    public static java.util.Map<String, Pose> goalPoints() {
+        java.util.Map<String, Pose> points = new java.util.LinkedHashMap<String, Pose>();
+        points.put(GoalScanner.CLUSTER_RED_SCORING, FieldPoints.GOAL_SCORING);
+        points.put(GoalScanner.CLUSTER_RED_AUDIENCE, FieldPoints.GOAL_AUDIENCE);
+        points.put(GoalScanner.CLUSTER_BLUE_SCORING, FieldPointsBlue.GOAL_SCORING);
+        points.put(GoalScanner.CLUSTER_BLUE_AUDIENCE, FieldPointsBlue.GOAL_AUDIENCE);
+        return points;
+    }
+
     public static Solution solve(GoalScanner.Alliance alliance, Pose robot) {
         Solution scoring = isBlue(alliance)
                 ? new Solution(GoalScanner.CLUSTER_BLUE_SCORING, FieldPointsBlue.GOAL_SCORING, robot)
@@ -120,6 +133,37 @@ public final class GoalAim {
         }
         Solution other = solveNamed(alliance, robot, partner);
         return other.inEntryAngle ? other : best;
+    }
+
+    public static Solution cameraCentered(Solution base, Pose robot, GoalScanner.Estimate point) {
+        if (base == null || robot == null || point == null) {
+            return base;
+        }
+        return new Solution(base.goalName, base.goal, robot, point);
+    }
+
+    public static Solution pickForAim(GoalScanner.Alliance alliance, Pose robot, GoalScanner scanner) {
+        Solution best = null;
+        double bestScore = Double.POSITIVE_INFINITY;
+        for (String name : new String[]{alliance.firstCluster, alliance.secondCluster}) {
+            Solution s = solveNamed(alliance, robot, name);
+            if (scanner != null && scanner.classificationTrusted()
+                    && scanner.goalView(name) == GoalScanner.GoalView.FACING_DOWN) {
+                continue;
+            }
+            double score = Math.abs(s.headingError(robot));
+            if (!s.inEntryAngle) {
+                score += Math.PI;
+            }
+            if (scanner != null && scanner.aimEstimate(name) != null) {
+                score -= Math.PI / 2.0;
+            }
+            if (score < bestScore) {
+                bestScore = score;
+                best = s;
+            }
+        }
+        return best != null ? best : solveUp(alliance, robot, scanner);
     }
 
     public static Solution solveNamed(GoalScanner.Alliance alliance, Pose robot, String goalName) {

@@ -62,6 +62,14 @@ public class GoalScanner {
     public static long ESTIMATE_WINDOW_MS = 500L;
     public static int ESTIMATE_MIN_SAMPLES = 3;
     public static double MAX_TURN_RATE_DEG_PER_SEC = 90.0;
+    public static long AIM_WINDOW_MS = 300L;
+    public static long RELOC_WINDOW_MS = 700L;
+    public static int RELOC_MIN_SAMPLES = 4;
+    public static double RELOC_MAX_SPREAD_INCHES = 2.0;
+    public static double RELOC_MAX_RESIDUAL_INCHES = 4.0;
+    public static double RELOC_MAX_RANGE_INCHES = 110.0;
+    public static double RELOC_MAX_TURN_RATE_DEG_PER_SEC = 15.0;
+    public static double AIM_MAX_TURN_RATE_DEG_PER_SEC = 150.0;
     public static long MAX_FRAME_LATENCY_MS = 400L;
     public static long ASSUMED_FRAME_LATENCY_MS = 60L;
 
@@ -72,7 +80,7 @@ public class GoalScanner {
 
     public static long VIEW_MEMORY_MS = 1000L;
 
-    private static final int SAMPLE_HISTORY = 24;
+    private static final int SAMPLE_HISTORY = 40;
     private static final int POSE_HISTORY = 64;
     private static final long CONTROL_MODE_SETTLE_NANOS = 60_000_000L;
     private static final long TURN_RATE_WINDOW_NANOS = 60_000_000L;
@@ -113,12 +121,15 @@ public class GoalScanner {
         public final double fieldX;
         public final double fieldY;
         public final double turnRateDegPerSec;
+        public final long captureNanoTime;
+        public final double captureHeading;
 
         Sighting(String shortName, int percentClusterFound, double range, double bearing,
                  double elevation, double yaw, double pitch, double roll,
                  long frameNanoTime, long observedNanoTime,
                  double robotForward, double robotLeft,
-                 boolean hasField, double fieldX, double fieldY, double turnRateDegPerSec) {
+                 boolean hasField, double fieldX, double fieldY, double turnRateDegPerSec,
+                 long captureNanoTime, double captureHeading) {
             this.shortName = shortName;
             this.percentClusterFound = percentClusterFound;
             this.range = range;
@@ -137,6 +148,8 @@ public class GoalScanner {
             this.fieldX = fieldX;
             this.fieldY = fieldY;
             this.turnRateDegPerSec = turnRateDegPerSec;
+            this.captureNanoTime = captureNanoTime;
+            this.captureHeading = captureHeading;
         }
 
         public double uprightRollDegrees() {
@@ -443,7 +456,9 @@ public class GoalScanner {
                     hasField,
                     fieldX,
                     fieldY,
-                    turnRate);
+                    turnRate,
+                    frameTime,
+                    hasField ? pose[2] : Double.NaN);
             latestByCluster.put(shortName, sighting);
             Long seen = framesByCluster.get(shortName);
             framesByCluster.put(shortName, seen == null ? 1L : seen + 1L);
@@ -663,6 +678,284 @@ public class GoalScanner {
         Sighting newest = good.get(0);
         return new Estimate(shortName, mx, my, good.size(), median(offsets),
                 newest.robotDistance, newest.robotBearing, newest.observedNanoTime);
+    }
+
+    public List<Sighting> sightingsSince(String shortName, long sinceCaptureNanoTime) {
+        List<Sighting> out = new ArrayList<Sighting>();
+        ArrayDeque<Sighting> history = historyByCluster.get(shortName);
+        if (history == null) {
+            return out;
+        }
+        Iterator<Sighting> it = history.descendingIterator();
+        while (it.hasNext()) {
+            Sighting s = it.next();
+            if (s.captureNanoTime <= sinceCaptureNanoTime) {
+                break;
+            }
+            if (s.isStrongEnough()) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    public Estimate aimEstimate(String shortName) {
+        ArrayDeque<Sighting> history = historyByCluster.get(shortName);
+        if (history == null || history.isEmpty()) {
+            return null;
+        }
+        long now = System.nanoTime();
+        List<Sighting> good = new ArrayList<Sighting>();
+        Iterator<Sighting> it = history.descendingIterator();
+        while (it.hasNext()) {
+            Sighting s = it.next();
+            if ((now - s.observedNanoTime) / 1_000_000L > AIM_WINDOW_MS) {
+                break;
+            }
+            if (s.hasField && s.isStrongEnough() && s.turnRateDegPerSec <= AIM_MAX_TURN_RATE_DEG_PER_SEC) {
+                good.add(s);
+            }
+        }
+        if (good.isEmpty() || !good.get(0).isFresh()) {
+            return null;
+        }
+        double[] xs = new double[good.size()];
+        double[] ys = new double[good.size()];
+        for (int i = 0; i < good.size(); i++) {
+            xs[i] = good.get(i).fieldX;
+            ys[i] = good.get(i).fieldY;
+        }
+        double mx = median(xs);
+        double my = median(ys);
+        double[] offsets = new double[good.size()];
+        for (int i = 0; i < good.size(); i++) {
+            offsets[i] = Math.hypot(xs[i] - mx, ys[i] - my);
+        }
+        Sighting newest = good.get(0);
+        return new Estimate(shortName, mx, my, good.size(), median(offsets),
+                newest.robotDistance, newest.robotBearing, newest.observedNanoTime);
+    }
+
+    public static final class Relocalization {
+        public final Pose pose;
+        public final int goals;
+        public final double residual;
+        public final String names;
+
+        Relocalization(Pose pose, int goals, double residual, String names) {
+            this.pose = pose;
+            this.goals = goals;
+            this.residual = residual;
+            this.names = names;
+        }
+
+        public String describe() {
+            return String.format(Locale.US, "x %.1f  y %.1f  h %.1f deg  from %d goal%s (%s)%s", pose.x(), pose.y(),
+                    Math.toDegrees(pose.heading()), goals, goals == 1 ? "" : "s", names,
+                    goals > 1 ? String.format(Locale.US, "  fit %.1f in", residual) : "  heading kept");
+        }
+    }
+
+    public Relocalization relocalize(Pose current, Map<String, Pose> goalPoints) {
+        long now = System.nanoTime();
+        List<double[]> robotPts = new ArrayList<double[]>();
+        List<double[]> fieldPts = new ArrayList<double[]>();
+        StringBuilder names = new StringBuilder();
+        for (Map.Entry<String, Pose> entry : goalPoints.entrySet()) {
+            ArrayDeque<Sighting> history = historyByCluster.get(entry.getKey());
+            if (history == null || history.isEmpty()) {
+                continue;
+            }
+            List<Sighting> good = new ArrayList<Sighting>();
+            Iterator<Sighting> it = history.descendingIterator();
+            while (it.hasNext()) {
+                Sighting s = it.next();
+                if ((now - s.observedNanoTime) / 1_000_000L > RELOC_WINDOW_MS) {
+                    break;
+                }
+                if (s.isStrongEnough() && s.turnRateDegPerSec <= RELOC_MAX_TURN_RATE_DEG_PER_SEC
+                        && s.robotDistance <= RELOC_MAX_RANGE_INCHES) {
+                    good.add(s);
+                }
+            }
+            if (good.size() < RELOC_MIN_SAMPLES || !good.get(0).isFresh()) {
+                continue;
+            }
+            double[] fs = new double[good.size()];
+            double[] ls = new double[good.size()];
+            for (int i = 0; i < good.size(); i++) {
+                fs[i] = good.get(i).robotForward;
+                ls[i] = good.get(i).robotLeft;
+            }
+            double mf = median(fs);
+            double ml = median(ls);
+            double[] dev = new double[good.size()];
+            for (int i = 0; i < good.size(); i++) {
+                dev[i] = Math.hypot(fs[i] - mf, ls[i] - ml);
+            }
+            if (median(dev) > RELOC_MAX_SPREAD_INCHES) {
+                continue;
+            }
+            robotPts.add(new double[]{mf, ml});
+            fieldPts.add(new double[]{entry.getValue().x(), entry.getValue().y()});
+            if (names.length() > 0) {
+                names.append(", ");
+            }
+            names.append(entry.getKey());
+        }
+        int n = robotPts.size();
+        if (n == 0) {
+            return null;
+        }
+        double heading;
+        if (n == 1) {
+            if (current == null) {
+                return null;
+            }
+            heading = current.heading();
+        } else {
+            double rcx = 0, rcy = 0, fcx = 0, fcy = 0;
+            for (int i = 0; i < n; i++) {
+                rcx += robotPts.get(i)[0] / n;
+                rcy += robotPts.get(i)[1] / n;
+                fcx += fieldPts.get(i)[0] / n;
+                fcy += fieldPts.get(i)[1] / n;
+            }
+            double dot = 0, cross = 0;
+            for (int i = 0; i < n; i++) {
+                double rx = robotPts.get(i)[0] - rcx;
+                double ry = robotPts.get(i)[1] - rcy;
+                double fx = fieldPts.get(i)[0] - fcx;
+                double fy = fieldPts.get(i)[1] - fcy;
+                dot += rx * fx + ry * fy;
+                cross += rx * fy - ry * fx;
+            }
+            heading = Math.atan2(cross, dot);
+        }
+        double c = Math.cos(heading);
+        double s = Math.sin(heading);
+        double x = 0, y = 0;
+        for (int i = 0; i < n; i++) {
+            double[] r = robotPts.get(i);
+            double[] f = fieldPts.get(i);
+            x += (f[0] - (r[0] * c - r[1] * s)) / n;
+            y += (f[1] - (r[0] * s + r[1] * c)) / n;
+        }
+        double residual = 0;
+        for (int i = 0; i < n; i++) {
+            double[] r = robotPts.get(i);
+            double[] f = fieldPts.get(i);
+            residual = Math.max(residual, Math.hypot(x + r[0] * c - r[1] * s - f[0], y + r[0] * s + r[1] * c - f[1]));
+        }
+        if (residual > RELOC_MAX_RESIDUAL_INCHES || x < 0 || x > 144 || y < 0 || y > 144) {
+            return null;
+        }
+        return new Relocalization(new Pose(x, y, normalize(heading)), n, residual, names.toString());
+    }
+
+    public Relocalization sweepFix(Pose current, Map<String, Pose> goalPoints, long sinceNanoTime) {
+        return sweepFix(current, goalPoints, sinceNanoTime, RELOC_MIN_SAMPLES, RELOC_MAX_TURN_RATE_DEG_PER_SEC);
+    }
+
+    public Relocalization sweepFix(Pose current, Map<String, Pose> goalPoints, long sinceNanoTime,
+                                   int minSamples, double maxTurnRateDegPerSec) {
+        if (current == null) {
+            return null;
+        }
+        List<double[]> odoPts = new ArrayList<double[]>();
+        List<double[]> fieldPts = new ArrayList<double[]>();
+        StringBuilder names = new StringBuilder();
+        for (Map.Entry<String, Pose> entry : goalPoints.entrySet()) {
+            ArrayDeque<Sighting> history = historyByCluster.get(entry.getKey());
+            if (history == null) {
+                continue;
+            }
+            List<Sighting> good = new ArrayList<Sighting>();
+            for (Sighting s : history) {
+                if (s.observedNanoTime > sinceNanoTime && s.hasField && s.isStrongEnough()
+                        && s.turnRateDegPerSec <= maxTurnRateDegPerSec
+                        && s.robotDistance <= RELOC_MAX_RANGE_INCHES) {
+                    good.add(s);
+                }
+            }
+            if (good.size() < Math.max(1, minSamples)) {
+                continue;
+            }
+            double[] xs = new double[good.size()];
+            double[] ys = new double[good.size()];
+            for (int i = 0; i < good.size(); i++) {
+                xs[i] = good.get(i).fieldX;
+                ys[i] = good.get(i).fieldY;
+            }
+            double mx = median(xs);
+            double my = median(ys);
+            double[] dev = new double[good.size()];
+            for (int i = 0; i < good.size(); i++) {
+                dev[i] = Math.hypot(xs[i] - mx, ys[i] - my);
+            }
+            if (median(dev) > RELOC_MAX_SPREAD_INCHES) {
+                continue;
+            }
+            odoPts.add(new double[]{mx, my});
+            fieldPts.add(new double[]{entry.getValue().x(), entry.getValue().y()});
+            if (names.length() > 0) {
+                names.append(", ");
+            }
+            names.append(entry.getKey());
+        }
+        int n = odoPts.size();
+        if (n == 0) {
+            return null;
+        }
+        double turn = 0.0;
+        if (n > 1) {
+            double ocx = 0, ocy = 0, fcx = 0, fcy = 0;
+            for (int i = 0; i < n; i++) {
+                ocx += odoPts.get(i)[0] / n;
+                ocy += odoPts.get(i)[1] / n;
+                fcx += fieldPts.get(i)[0] / n;
+                fcy += fieldPts.get(i)[1] / n;
+            }
+            double dot = 0, cross = 0;
+            for (int i = 0; i < n; i++) {
+                double ox = odoPts.get(i)[0] - ocx;
+                double oy = odoPts.get(i)[1] - ocy;
+                double fx = fieldPts.get(i)[0] - fcx;
+                double fy = fieldPts.get(i)[1] - fcy;
+                dot += ox * fx + oy * fy;
+                cross += ox * fy - oy * fx;
+            }
+            turn = Math.atan2(cross, dot);
+        }
+        double c = Math.cos(turn);
+        double s = Math.sin(turn);
+        double tx = 0, ty = 0;
+        for (int i = 0; i < n; i++) {
+            double[] o = odoPts.get(i);
+            double[] f = fieldPts.get(i);
+            tx += (f[0] - (o[0] * c - o[1] * s)) / n;
+            ty += (f[1] - (o[0] * s + o[1] * c)) / n;
+        }
+        double residual = 0;
+        for (int i = 0; i < n; i++) {
+            double[] o = odoPts.get(i);
+            double[] f = fieldPts.get(i);
+            residual = Math.max(residual, Math.hypot(tx + o[0] * c - o[1] * s - f[0], ty + o[0] * s + o[1] * c - f[1]));
+        }
+        double x = tx + current.x() * c - current.y() * s;
+        double y = ty + current.x() * s + current.y() * c;
+        if (residual > RELOC_MAX_RESIDUAL_INCHES || x < 0 || x > 144 || y < 0 || y > 144) {
+            return null;
+        }
+        return new Relocalization(new Pose(x, y, normalize(current.heading() + turn)), n, residual, names.toString());
+    }
+
+    public void poseReset() {
+        poseCount = 0;
+        poseNext = 0;
+        for (ArrayDeque<Sighting> history : historyByCluster.values()) {
+            history.clear();
+        }
     }
 
     public double[] robotFrameMedian(String shortName) {
