@@ -11,6 +11,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import com.qualcomm.robotcore.util.Range;
 
 import org.firstinspires.ftc.teamcode.launcher.Launcher;
+import org.firstinspires.ftc.teamcode.launcher.RangeShot;
 import org.firstinspires.ftc.teamcode.opmode.autolib.AutoLibrary;
 import org.firstinspires.ftc.teamcode.opmode.autolib.Spot;
 import org.firstinspires.ftc.teamcode.panels.PanelsBridge;
@@ -27,11 +28,24 @@ public class MatchAuto extends LinearOpMode {
     List<Step> route() {
         List<Step> steps = new ArrayList<>();
 
-        steps.add(path(1).shoot(FieldPoints.SHOTS_AT_SHOOT_POSE_1));
-
+        steps.add(path(1).feeds(PRELOAD_FEEDS));
+        steps.add(path(191).intakeWhileDriving().intake(FieldPoints.GARDEN_INTAKE_SECONDS));
+        steps.add(path(193).intakeWhileDriving().feeds(PICKUP_FEEDS));
         steps.add(path(72));
 
         return steps;
+    }
+
+    public static int PRELOAD_FEEDS = 7;
+    public static int PICKUP_FEEDS = 5;
+    public static double MATCH_PARK_AT_SECONDS = 24.0;
+
+    double parkAtSeconds() {
+        return getClass() == MatchAuto.class ? MATCH_PARK_AT_SECONDS : -1.0;
+    }
+
+    Pose[] parkRoute(Pose here) {
+        return getClass() == MatchAuto.class ? nearestParkRoute(here) : null;
     }
 
     private static final double MAX_ACTION_SECONDS = 8.0;
@@ -40,11 +54,24 @@ public class MatchAuto extends LinearOpMode {
     public static int EMPTY_AFTER_MISSES = 2;
     public static double PARK_CLOSE_ENOUGH_INCHES = 4.0;
     public static boolean AUTO_VELOCITY_FROM_ZONES = false;
-    public static boolean VISION_RELOCALIZE = false;
-    public static int RELOCALIZE_MIN_SAMPLES = 5;
-    public static double RELOCALIZE_MAX_SPREAD_INCHES = 1.5;
-    public static double RELOCALIZE_MIN_INCHES = 0.75;
-    public static double RELOCALIZE_MAX_INCHES = 10.0;
+    public static boolean CAMERA_CENTER_AIM = true;
+    public static double CAMERA_LOCK_TIMEOUT_SECONDS = 2.0;
+    public static double CAMERA_RELOCK_TIMEOUT_SECONDS = 0.8;
+    public static boolean STREAM_BURST = true;
+    public static boolean CAMERA_POSE_FIX = true;
+    public static double POSE_FIX_WAIT_SECONDS = 0.3;
+    public static int POSE_FIX_MIN_SAMPLES = 4;
+    public static double POSE_FIX_MAX_TURN_RATE_DEG_PER_SEC = 15.0;
+    public static double POSE_FIX_GAIN = 0.8;
+    public static double POSE_FIX_HEADING_GAIN = 0.5;
+    public static double POSE_FIX_MIN_INCHES = 0.5;
+    public static double POSE_FIX_MAX_INCHES = 8.0;
+    public static double POSE_FIX_MAX_DEGREES = 8.0;
+    public static boolean RANGE_VELOCITY_TRIM = true;
+    public static double RANGE_MAX_TRIM = 100.0;
+    public static double START_CHECK_WARN_INCHES = 3.0;
+    public static double START_CHECK_WARN_DEGREES = 4.0;
+    private static final long FRAME_IN_FLIGHT_NANOS = 150_000_000L;
 
     private static final double AUTONOMOUS_BUDGET_SECONDS = FieldPoints.AUTONOMOUS_BUDGET_SECONDS;
     private static final double MIN_PATH_LENGTH_INCHES = FieldPoints.MIN_PATH_LENGTH_INCHES;
@@ -52,17 +79,8 @@ public class MatchAuto extends LinearOpMode {
 
     private static final boolean VISION_AIMING_ENABLED = FieldPoints.VISION_AIMING_ENABLED;
 
-    private static final double AIM_BEARING_TOLERANCE_DEGREES = FieldPoints.AIM_BEARING_TOLERANCE_DEGREES;
-    private static final double AIM_BEARING_MAX_CORRECTION_DEGREES = FieldPoints.AIM_BEARING_MAX_CORRECTION_DEGREES;
     private static final double AIM_HEADING_SETTLE_TOLERANCE_DEGREES = FieldPoints.AIM_HEADING_SETTLE_TOLERANCE_DEGREES;
-
-    private static final double SCAN_TIMEOUT_SECONDS = FieldPoints.SCAN_TIMEOUT_SECONDS;
     private static final double AIM_TURN_TIMEOUT_SECONDS = FieldPoints.AIM_TURN_TIMEOUT_SECONDS;
-    private static final double PER_SHOT_TIMEOUT_SECONDS = FieldPoints.PER_SHOT_TIMEOUT_SECONDS;
-
-    private static final double CONFIRM_SCAN_SECONDS = 0.4;
-    private static final int AIM_MAX_TURN_PASSES = 2;
-    private static final double AIM_MIN_PASS_SECONDS = 0.40;
 
     private static final double LOCALIZER_CHECK_SECONDS = 3.0;
     private static final double LOCALIZER_BACKWARD_LIMIT_INCHES = 3.0;
@@ -88,22 +106,19 @@ public class MatchAuto extends LinearOpMode {
     private String lastShotResult = "none";
     private String stopReason = "mission complete";
 
-    private String aimCluster = "none";
-    private int aimSamples = 0;
-    private double aimSpread = 0.0;
-    private double aimRange = 0.0;
-    private double aimErrorBefore = 0.0;
-    private double aimErrorAfter = 0.0;
-    private GoalScanner.Estimate lastVision = null;
-    private String relocalizeNote = "off";
-    private boolean visionMissedThisStep = false;
-    private long aimSightingAgeMs = -1L;
-    private boolean aimUsedFallback = true;
-    private String aimNote = "not aimed yet";
+    private final CenterAim centerAim = new CenterAim();
     private String poseAimNote = "not aimed yet";
+    private String lockNote = "not aimed yet";
+    private String poseFixNote = "no camera fix yet";
+    private String rangeNote = "not shot yet";
+    private String startCheckNote = "camera sees no goal yet";
     private String shootGoal = null;
-    private String aimTurnResult = "no turn yet";
-    private int aimTurnPasses = 0;
+    private int cameraLocks = 0;
+    private int lockAttempts = 0;
+    private int poseFixes = 0;
+    private long stoppedNanos = 0L;
+    private long poseFixSinceNanos = 0L;
+    private long initSinceNanos = 0L;
 
     @Override
     public void runOpMode() {
@@ -129,6 +144,7 @@ public class MatchAuto extends LinearOpMode {
         follower.setPose(startPose());
 
         List<Step> mission = route();
+        initSinceNanos = System.nanoTime() + FRAME_IN_FLIGHT_NANOS;
 
         try {
             while (!isStarted() && !isStopRequested()) {
@@ -143,6 +159,8 @@ public class MatchAuto extends LinearOpMode {
                     alliance = picked;
                     mission = route();
                     follower.setPose(startPose());
+                    initSinceNanos = System.nanoTime() + FRAME_IN_FLIGHT_NANOS;
+                    startCheckNote = "camera sees no goal yet";
                 }
 
                 follower.localizer.update();
@@ -168,6 +186,7 @@ public class MatchAuto extends LinearOpMode {
                     telemetry.addData("Camera fault", scanner.fault());
                 } else {
                     telemetry.addData("Candidates", scanner.candidateSummary(alliance));
+                    telemetry.addData("Start check", checkStartPlacement());
                     telemetry.addLine("Wait for Camera = STREAMING before pressing START.");
                 }
 
@@ -248,8 +267,11 @@ public class MatchAuto extends LinearOpMode {
             telemetry.addData("Last path", lastPathResult);
             telemetry.addData("Last shot", lastShotResult);
             telemetry.addData("Last pose aim", poseAimNote);
-            telemetry.addData("Last aim", aimNote);
-            telemetry.addData("Relocalize", relocalizeNote);
+            telemetry.addData("Camera locks", "%d / %d shoot steps", cameraLocks, lockAttempts);
+            telemetry.addData("Last camera aim", lockNote);
+            telemetry.addData("Camera pose fixes", poseFixes);
+            telemetry.addData("Last pose fix", poseFixNote);
+            telemetry.addData("Last range trim", rangeNote);
             telemetry.addData("Vision frames", "%d updates, %d with a cluster",
                     scanner.updateCount(), scanner.clusterFrameCount());
             telemetry.update();
@@ -318,16 +340,8 @@ public class MatchAuto extends LinearOpMode {
         return opModeIsActive() && !budgetExhausted() && !parkDue();
     }
 
-    double parkAtSeconds() {
-        return -1.0;
-    }
-
     double parkSegmentTimeoutSeconds() {
         return 4.0;
-    }
-
-    Pose[] parkRoute(Pose here) {
-        return null;
     }
 
     Pose[] nearestParkRoute(Pose here) {
@@ -579,6 +593,7 @@ public class MatchAuto extends LinearOpMode {
             return;
         }
 
+        stoppedNanos = System.nanoTime();
         launcher.spinUp();
         shootGoal = turnToGoal(index, total, step, null);
         if (!waitForOpenGoal(index, total, step)) {
@@ -591,53 +606,84 @@ public class MatchAuto extends LinearOpMode {
             }
             return;
         }
-        lastVision = null;
-        visionMissedThisStep = false;
-        int detected = 0;
+
+        lockAttempts++;
+        lockToGoal(index, total, step, CAMERA_LOCK_TIMEOUT_SECONDS);
+        fixPoseFromCamera(index, total, step);
+        applyRangeTrim(step);
+
+        int detectedBefore = launcher.shotsDetected();
         int fired = 0;
         int misses = 0;
         boolean empty = false;
         boolean turnedDown = false;
-        for (int shot = 0; shot < shots && canKeepRunning(); shot++) {
+        boolean streamed = false;
+
+        if (step.feedAll) {
+            for (int feed = 0; feed < shots && canKeepRunning(); feed++) {
+                if (goalTurnedDown()) {
+                    turnedDown = true;
+                    break;
+                }
+                fired++;
+                fireOne(index, total, step, String.format("feed %d / %d", feed + 1, shots));
+            }
+        } else if (STREAM_BURST && shots > 1 && canKeepRunning()) {
             if (goalTurnedDown()) {
                 turnedDown = true;
-                break;
-            }
-            scanAimAndCommit(index, total, step, shot, shots);
-            if (goalTurnedDown()) {
-                turnedDown = true;
-                break;
-            }
-            fired++;
-            if (fireOne(index, total, step, String.format("shot %d / %d", shot + 1, shots))) {
-                detected++;
-                misses = 0;
             } else {
-                misses++;
+                streamed = true;
+                fired += shots;
+                if (!fireStream(index, total, step, shots) && step.untilEmpty) {
+                    empty = true;
+                }
             }
-            if (step.untilEmpty && misses >= EMPTY_AFTER_MISSES) {
-                empty = true;
-                break;
+        } else {
+            for (int shot = 0; shot < shots && canKeepRunning(); shot++) {
+                if (goalTurnedDown()) {
+                    turnedDown = true;
+                    break;
+                }
+                if (shot > 0) {
+                    lockToGoal(index, total, step, CAMERA_RELOCK_TIMEOUT_SECONDS);
+                    if (goalTurnedDown()) {
+                        turnedDown = true;
+                        break;
+                    }
+                }
+                fired++;
+                if (fireOne(index, total, step, String.format("shot %d / %d", shot + 1, shots))) {
+                    misses = 0;
+                } else {
+                    misses++;
+                }
+                if (step.untilEmpty && misses >= EMPTY_AFTER_MISSES) {
+                    empty = true;
+                    break;
+                }
             }
         }
-        for (int extra = 0; !turnedDown && !empty && detected < shots && extra < Launcher.AUTO_EXTRA_ATTEMPTS && canKeepRunning(); extra++) {
+        for (int extra = 0; !step.feedAll && !turnedDown && !empty && launcher.shotsDetected() - detectedBefore < shots
+                && extra < Launcher.AUTO_EXTRA_ATTEMPTS && canKeepRunning(); extra++) {
             if (goalTurnedDown()) {
                 turnedDown = true;
                 break;
             }
             fired++;
-            if (fireOne(index, total, step, String.format("extra feed %d", extra + 1))) {
-                detected++;
-            }
+            fireOne(index, total, step, String.format("extra feed %d", extra + 1));
         }
 
+        int detected = launcher.shotsDetected() - detectedBefore;
+        if (!step.feedAll) {
+            detected = Math.min(shots, detected);
+        }
         Launcher.Shot last = launcher.lastShot();
-        lastShotResult = String.format("step %d: %d / %d shots detected%s%s%s", index + 1, detected, shots,
-                empty ? String.format("  EMPTY after %d misses", misses) : "",
+        lastShotResult = String.format("step %d: %d balls detected in %d %s%s%s%s%s", index + 1, detected, fired,
+                step.feedAll ? "feeds" : "shots",
+                streamed ? "  STREAM" : "",
+                empty ? "  EMPTY" : "",
                 turnedDown ? String.format("  STOPPED after %d feeds - goal turned down", fired) : "",
                 last == null ? "" : "  last " + last.summary());
-
-        relocalizeFromVision();
 
         if (!Launcher.AUTO_KEEP_SPINNING) {
             launcher.stop();
@@ -738,100 +784,6 @@ public class MatchAuto extends LinearOpMode {
         return aim.goalName;
     }
 
-    private void scanAimAndCommit(int index, int total, Step step, int shot, int shots) {
-        ElapsedTime aimTimer = new ElapsedTime();
-
-        aimCluster = "none";
-        aimSamples = 0;
-        aimSpread = 0.0;
-        aimRange = 0.0;
-        aimErrorBefore = 0.0;
-        aimErrorAfter = 0.0;
-        aimSightingAgeMs = -1L;
-        aimTurnResult = "no turn needed";
-        aimTurnPasses = 0;
-
-        if (!VISION_AIMING_ENABLED) {
-            commitFallback("vision aiming disabled in FieldPoints");
-            return;
-        }
-        if (!scanner.isAvailable()) {
-            commitFallback("no camera: " + scanner.fault());
-            return;
-        }
-
-        double scanLimit = visionMissedThisStep ? 0.0 : Math.min(SCAN_TIMEOUT_SECONDS, remainingAimSeconds(aimTimer));
-        GoalScanner.Estimate target;
-        if (scanLimit <= 0.0) {
-            tick();
-            target = usableEstimate(0L);
-        } else {
-            target = waitForEstimate(scanLimit, 0L, index, total, step, shot, shots, "scanning");
-        }
-
-        if (target == null) {
-            visionMissedThisStep = true;
-            commitFallback(String.format("no steady %s sighting (%d frames, spread <= %.1f in) in %.2f s",
-                    shootGoal != null ? shootGoal : alliance.firstCluster + " / " + alliance.secondCluster,
-                    GoalScanner.ESTIMATE_MIN_SAMPLES, Constants.VISION_MAX_SPREAD_INCHES, scanLimit));
-            return;
-        }
-
-        recordAim(target);
-        aimErrorBefore = visionHeadingErrorDegrees(target);
-        aimErrorAfter = aimErrorBefore;
-        boolean confirmedAfterTurn = false;
-
-        while (Math.abs(aimErrorAfter) > AIM_BEARING_TOLERANCE_DEGREES
-                && aimTurnPasses < AIM_MAX_TURN_PASSES
-                && remainingAimSeconds(aimTimer) >= AIM_MIN_PASS_SECONDS
-                && canKeepRunning()) {
-
-            aimTurnPasses++;
-            boolean settled = turnToVisionHeading(target, aimTimer, index, total, step, shot, shots);
-            long turnEndNanos = System.nanoTime();
-
-            GoalScanner.Estimate confirm = waitForEstimate(
-                    Math.min(CONFIRM_SCAN_SECONDS, remainingAimSeconds(aimTimer)),
-                    turnEndNanos, index, total, step, shot, shots, "confirming");
-
-            if (confirm == null) {
-                aimErrorAfter = visionHeadingErrorDegrees(target);
-                aimTurnResult = aimTurnResult + " (no new frames after the turn)";
-                break;
-            }
-
-            confirmedAfterTurn = true;
-            target = confirm;
-            recordAim(target);
-            aimErrorAfter = visionHeadingErrorDegrees(target);
-
-            if (!settled) {
-                break;
-            }
-        }
-
-        if (aimTurnPasses == 0) {
-            aimTurnResult = String.format("no turn, already within %.1f deg", AIM_BEARING_TOLERANCE_DEGREES);
-        } else {
-            aimTurnResult = String.format("%s | %d pass, residual %.1f deg%s", aimTurnResult, aimTurnPasses,
-                    aimErrorAfter, confirmedAfterTurn ? "" : " UNCONFIRMED");
-        }
-
-        lastVision = target;
-        aimUsedFallback = false;
-        aimNote = String.format("%s %d frames spread %.1f in  dist %.1f in  error %.1f -> %.1f deg",
-                aimCluster, aimSamples, aimSpread, aimRange, aimErrorBefore, aimErrorAfter);
-    }
-
-    private void recordAim(GoalScanner.Estimate target) {
-        aimCluster = target.shortName;
-        aimSamples = target.samples;
-        aimSpread = target.spread;
-        aimRange = target.distanceFrom(follower.pose());
-        aimSightingAgeMs = target.ageMs();
-    }
-
     private double shotVelocity(Step step, GoalAim.Solution aim) {
         if (step.velocity > 0) {
             return step.velocity;
@@ -839,137 +791,178 @@ public class MatchAuto extends LinearOpMode {
         return AUTO_VELOCITY_FROM_ZONES ? aim.velocity : Launcher.AUTO_TARGET_VELOCITY;
     }
 
-    private void commitFallback(String reason) {
-        aimUsedFallback = true;
-        aimNote = "NO VISION TURN - " + reason;
-    }
+    private boolean fireStream(int index, int total, Step step, int balls) {
+        int attemptsBefore = launcher.shotsAttempted();
+        int detectedBefore = launcher.shotsDetected();
+        launcher.streamBurst = true;
+        launcher.requestShots(balls);
+        ElapsedTime shotTimer = new ElapsedTime();
+        double limit = Launcher.AUTO_SHOT_TIMEOUT_SECONDS + Launcher.STREAM_OPEN_SECONDS;
 
-    private double remainingAimSeconds(ElapsedTime aimTimer) {
-        return Math.max(0.0, PER_SHOT_TIMEOUT_SECONDS - aimTimer.seconds());
-    }
-
-    private double visionHeadingErrorDegrees(GoalScanner.Estimate target) {
-        return Math.toDegrees(normalizeRadians(visionHeading(target) - follower.pose().heading()));
-    }
-
-    private double visionHeading(GoalScanner.Estimate target) {
-        return target.headingFrom(follower.pose()) + Math.toRadians(Constants.SHOOTER_HEADING_OFFSET_DEGREES);
-    }
-
-    private GoalScanner.Estimate usableEstimate(long sinceNanoTime) {
-        GoalScanner.Estimate estimate;
-        if (shootGoal != null) {
-            estimate = scanner.estimate(shootGoal, sinceNanoTime);
-        } else {
-            GoalScanner.Estimate first = scanner.estimate(alliance.firstCluster, sinceNanoTime);
-            GoalScanner.Estimate second = scanner.estimate(alliance.secondCluster, sinceNanoTime);
-            estimate = first == null ? second
-                    : second == null ? first
-                    : first.distance <= second.distance ? first : second;
-        }
-        if (estimate == null || estimate.spread > Constants.VISION_MAX_SPREAD_INCHES) {
-            return null;
-        }
-        if (GoalAim.goalsConfirmed(alliance)) {
-            Pose mapGoal = GoalAim.solveNamed(alliance, follower.pose(), estimate.shortName).goal;
-            if (!GoalAim.visionAgrees(estimate, mapGoal, follower.pose())) {
-                return null;
+        try {
+            while (canKeepRunning() && (launcher.shotsAttempted() == attemptsBefore || launcher.isBusy())) {
+                if (!launcher.isBusy() && (!launcher.canFire() || shotTimer.seconds() >= limit)) {
+                    break;
+                }
+                tick();
+                intake.setPower(launcher.isFeeding() ? Launcher.AUTO_FEED_INTAKE_POWER : 0.0);
+                addStepTelemetry(index, total, step, String.format("stream %d balls", balls));
+                launcher.addTelemetry(telemetry);
+                addAimTelemetry();
+                telemetry.update();
             }
+        } finally {
+            launcher.cancelShots();
+            launcher.streamBurst = false;
+            intake.setPower(0.0);
         }
-        return estimate;
+        return launcher.shotsDetected() > detectedBefore;
     }
 
-    private GoalScanner.Estimate waitForEstimate(double seconds, long sinceNanoTime, int index, int total, Step step,
-                                                 int shot, int shots, String phase) {
-        ElapsedTime scanTimer = new ElapsedTime();
-        GoalScanner.Estimate found = null;
+    private boolean lockToGoal(int index, int total, Step step, double limitSeconds) {
+        if (!CAMERA_CENTER_AIM || !VISION_AIMING_ENABLED) {
+            lockNote = "camera aim turned off - map aim only";
+            return false;
+        }
+        if (!scanner.isAvailable()) {
+            lockNote = "no camera (" + scanner.fault() + ") - map aim only";
+            return false;
+        }
+        if (!GoalAim.goalsConfirmed(alliance)) {
+            lockNote = alliance + " goal points not confirmed - map aim only";
+            return false;
+        }
 
-        while (canKeepRunning() && scanTimer.seconds() < seconds) {
+        centerAim.start();
+        ElapsedTime aimTimer = new ElapsedTime();
+        boolean locked = false;
+        try {
+            while (canKeepRunning() && aimTimer.seconds() < limitSeconds) {
+                tick();
+                double aimYaw = centerAim.update(follower.pose(), scanner, alliance);
+                if (centerAim.locked()) {
+                    locked = true;
+                    break;
+                }
+                follower.manual(0.0, 0.0, -aimYaw);
+                addStepTelemetry(index, total, step, "camera aim");
+                telemetry.addData("Camera aim", centerAim.describe());
+                telemetry.addData("Aim time", "%.2f / %.2f s", aimTimer.seconds(), limitSeconds);
+                telemetry.addData("Candidates", scanner.candidateSummary(alliance));
+                telemetry.update();
+            }
+        } finally {
+            follower.hold(follower.pose());
             tick();
-            found = usableEstimate(sinceNanoTime);
-            if (found != null) {
+        }
+
+        if (centerAim.goalName() != null) {
+            shootGoal = centerAim.goalName();
+        }
+        boolean camera = locked && centerAim.cameraConfirmed();
+        if (camera) {
+            cameraLocks++;
+        }
+        lockNote = String.format("step %d %s in %.2f s: %s", index + 1,
+                camera ? "CAMERA LOCK" : locked ? "map aim (camera never saw the goal)" : "AIM TIMEOUT - shooting anyway",
+                aimTimer.seconds(), centerAim.describe());
+        return camera;
+    }
+
+    private void fixPoseFromCamera(int index, int total, Step step) {
+        if (!CAMERA_POSE_FIX) {
+            poseFixNote = "turned off";
+            return;
+        }
+        if (!scanner.isAvailable()) {
+            poseFixNote = "no camera";
+            return;
+        }
+        long since = Math.max(stoppedNanos, poseFixSinceNanos);
+        ElapsedTime waitTimer = new ElapsedTime();
+        GoalScanner.Relocalization fix = null;
+        while (canKeepRunning()) {
+            tick();
+            fix = scanner.sweepFix(follower.pose(), GoalAim.goalPoints(), since,
+                    POSE_FIX_MIN_SAMPLES, POSE_FIX_MAX_TURN_RATE_DEG_PER_SEC);
+            if (fix != null || waitTimer.seconds() >= POSE_FIX_WAIT_SECONDS) {
                 break;
             }
-            addStepTelemetry(index, total, step, phase);
-            telemetry.addData("Shot", "%d / %d", shot + 1, shots);
-            telemetry.addData("Camera", scanner.cameraState());
-            telemetry.addData("Looking for", shootGoal != null ? shootGoal
-                    : alliance.firstCluster + " or " + alliance.secondCluster);
-            telemetry.addData("Candidates", scanner.candidateSummary(alliance));
-            telemetry.addData("Scan time", "%.2f / %.2f s", scanTimer.seconds(), seconds);
+            addStepTelemetry(index, total, step, "camera pose check");
             telemetry.update();
         }
-        return found;
+        if (fix == null) {
+            poseFixNote = String.format("step %d: not enough steady goal frames - kept odometry", index + 1);
+            return;
+        }
+
+        Pose here = follower.pose();
+        double ex = fix.pose.x() - here.x();
+        double ey = fix.pose.y() - here.y();
+        double eh = normalizeRadians(fix.pose.heading() - here.heading());
+        double off = Math.hypot(ex, ey);
+        double offDegrees = Math.toDegrees(eh);
+        if (off > POSE_FIX_MAX_INCHES || Math.abs(offDegrees) > POSE_FIX_MAX_DEGREES) {
+            poseFixNote = String.format("step %d REFUSED: camera says %.1f in %+.1f deg off (limit %.1f in %.1f deg)",
+                    index + 1, off, offDegrees, POSE_FIX_MAX_INCHES, POSE_FIX_MAX_DEGREES);
+            return;
+        }
+        double headingGain = fix.goals >= 2 ? POSE_FIX_HEADING_GAIN : 0.0;
+        if (off < POSE_FIX_MIN_INCHES && Math.abs(offDegrees * headingGain) < 0.5) {
+            poseFixNote = String.format("step %d: camera agrees (%.1f in %+.1f deg)", index + 1, off, offDegrees);
+            return;
+        }
+        Pose fixed = new Pose(here.x() + POSE_FIX_GAIN * ex, here.y() + POSE_FIX_GAIN * ey,
+                normalizeRadians(here.heading() + headingGain * eh));
+        follower.setPose(fixed);
+        follower.hold(fixed);
+        poseFixSinceNanos = System.nanoTime() + FRAME_IN_FLIGHT_NANOS;
+        poseFixes++;
+        tick();
+        poseFixNote = String.format("step %d: moved pose %.1f in %+.1f deg  (%s)", index + 1,
+                POSE_FIX_GAIN * off, Math.toDegrees(headingGain * eh), fix.describe());
     }
 
-    private boolean turnToVisionHeading(GoalScanner.Estimate target, ElapsedTime aimTimer, int index, int total,
-                                        Step step, int shot, int shots) {
-        Pose here = follower.pose();
-        double goalHeading = visionHeading(target);
-        double wanted = Math.toDegrees(normalizeRadians(goalHeading - here.heading()));
-        double clipped = Range.clip(wanted, -AIM_BEARING_MAX_CORRECTION_DEGREES, AIM_BEARING_MAX_CORRECTION_DEGREES);
-        goalHeading = here.heading() + Math.toRadians(clipped);
-        follower.hold(here.withHeading(goalHeading));
-
-        double limit = Math.min(AIM_TURN_TIMEOUT_SECONDS, remainingAimSeconds(aimTimer));
-        ElapsedTime turnTimer = new ElapsedTime();
-        boolean settled = false;
-
-        while (canKeepRunning() && turnTimer.seconds() < limit) {
-            tick();
-            double errorDegrees = Math.toDegrees(normalizeRadians(goalHeading - follower.pose().heading()));
-            if (Math.abs(errorDegrees) <= AIM_HEADING_SETTLE_TOLERANCE_DEGREES) {
-                settled = true;
-                break;
-            }
-            addStepTelemetry(index, total, step, "vision aiming turn");
-            telemetry.addData("Shot", "%d / %d", shot + 1, shots);
-            telemetry.addData("Turn pass", "%d / %d", aimTurnPasses, AIM_MAX_TURN_PASSES);
-            telemetry.addData("Target", target.describe());
-            telemetry.addData("Turning", "%.1f deg  (clipped from %.1f)", clipped, wanted);
-            telemetry.addData("Heading error", "%.1f deg", errorDegrees);
-            telemetry.addData("Turn time", "%.2f / %.2f s", turnTimer.seconds(), limit);
-            telemetry.update();
+    private void applyRangeTrim(Step step) {
+        if (!RANGE_VELOCITY_TRIM) {
+            rangeNote = "turned off";
+            return;
         }
-
-        aimTurnResult = settled
-                ? String.format("turned %.1f deg in %.2f s", clipped, turnTimer.seconds())
-                : String.format("TURN TIMEOUT after %.2f s (wanted %.1f deg) - shooting anyway",
-                        turnTimer.seconds(), clipped);
-
-        return settled;
+        if (step.velocity > 0 || AUTO_VELOCITY_FROM_ZONES) {
+            rangeNote = "step has its own velocity - no trim";
+            return;
+        }
+        if (shootGoal == null || !GoalAim.goalsConfirmed(alliance)) {
+            rangeNote = "no goal - no trim";
+            return;
+        }
+        double planned = GoalAim.solveNamed(alliance, step.to, shootGoal).distance;
+        double actual = GoalAim.solveNamed(alliance, follower.pose(), shootGoal).distance;
+        double slope = actual > RangeShot.ANCHOR_INCHES ? RangeShot.FAR_TICKS_PER_INCH : RangeShot.TICKS_PER_INCH;
+        double trim = Range.clip(slope * (actual - planned), -RANGE_MAX_TRIM, RANGE_MAX_TRIM);
+        if (Double.isNaN(trim)) {
+            trim = 0.0;
+        }
+        launcher.setTargetVelocity(Launcher.AUTO_TARGET_VELOCITY + trim);
+        rangeNote = String.format("%s planned %.1f in, actual %.1f in -> %+.0f = %.0f ticks/s",
+                shootGoal, planned, actual, trim, launcher.targetVelocity());
     }
 
-    private void relocalizeFromVision() {
-        relocalizeNote = "off";
-        if (!VISION_RELOCALIZE) {
-            return;
+    private String checkStartPlacement() {
+        GoalScanner.Relocalization fix = scanner.sweepFix(follower.pose(), GoalAim.goalPoints(), initSinceNanos,
+                POSE_FIX_MIN_SAMPLES, POSE_FIX_MAX_TURN_RATE_DEG_PER_SEC);
+        if (fix == null) {
+            return startCheckNote;
         }
-        if (lastVision == null || !GoalAim.goalsConfirmed(alliance) || !scanner.isAvailable()) {
-            relocalizeNote = "skipped - no vision lock this step";
-            return;
-        }
-        GoalScanner.Estimate estimate = scanner.estimate(lastVision.shortName);
-        if (estimate == null || estimate.samples < RELOCALIZE_MIN_SAMPLES
-                || estimate.spread > RELOCALIZE_MAX_SPREAD_INCHES) {
-            relocalizeNote = "skipped - not enough steady frames";
-            return;
-        }
-        Pose here = follower.pose();
-        Pose mapGoal = GoalAim.solveNamed(alliance, here, estimate.shortName).goal;
-        double dx = mapGoal.x() - estimate.x;
-        double dy = mapGoal.y() - estimate.y;
-        double shift = Math.hypot(dx, dy);
-        if (shift < RELOCALIZE_MIN_INCHES) {
-            relocalizeNote = String.format("pose already within %.1f in", shift);
-            return;
-        }
-        if (shift > RELOCALIZE_MAX_INCHES) {
-            relocalizeNote = String.format("REFUSED - camera says %.1f in off (limit %.1f)", shift, RELOCALIZE_MAX_INCHES);
-            return;
-        }
-        follower.setPose(new Pose(here.x() + dx, here.y() + dy, here.heading()));
-        relocalizeNote = String.format("moved pose %.1f in (%+.1f, %+.1f) from %s", shift, dx, dy, estimate.shortName);
+        Pose start = startPose();
+        double off = Math.hypot(fix.pose.x() - start.x(), fix.pose.y() - start.y());
+        double offDegrees = Math.toDegrees(normalizeRadians(fix.pose.heading() - start.heading()));
+        boolean headingKnown = fix.goals >= 2;
+        boolean bad = off > START_CHECK_WARN_INCHES || (headingKnown && Math.abs(offDegrees) > START_CHECK_WARN_DEGREES);
+        startCheckNote = String.format("%s camera says %.1f in%s from the start pose (%s)",
+                bad ? "!! RE-PLACE THE ROBOT:" : "OK:", off,
+                headingKnown ? String.format(" %+.1f deg", offDegrees) : "", fix.names);
+        return startCheckNote;
     }
 
     private double normalizeRadians(double radians) {
@@ -1014,15 +1007,9 @@ public class MatchAuto extends LinearOpMode {
 
     private void addAimTelemetry() {
         telemetry.addData("Pose aim", poseAimNote);
-        telemetry.addData("Aim source", aimUsedFallback ? "NO VISION TURN" : "VISION");
-        telemetry.addData("Aim cluster", "%s  %d frames  spread %.1f in", aimCluster, aimSamples, aimSpread);
-        telemetry.addData("Aim range", "%.1f in", aimRange);
-        telemetry.addData("Aim error", "before %.1f deg -> after %.1f deg", aimErrorBefore, aimErrorAfter);
-        telemetry.addData("Relocalize", relocalizeNote);
-        telemetry.addData("Sighting age", aimSightingAgeMs < 0 ? "n/a" : aimSightingAgeMs + " ms");
-        telemetry.addData("Aim turn passes", "%d / %d", aimTurnPasses, AIM_MAX_TURN_PASSES);
-        telemetry.addData("Aim turn", aimTurnResult);
-        telemetry.addData("Aim note", aimNote);
+        telemetry.addData("Camera aim", lockNote);
+        telemetry.addData("Pose fix", poseFixNote);
+        telemetry.addData("Range trim", rangeNote);
     }
 
     private void addStepTelemetry(int index, int total, Step step, String phase) {
@@ -1063,6 +1050,7 @@ public class MatchAuto extends LinearOpMode {
         double waitSeconds = 0.0;
         double velocity = 0.0;
         boolean untilEmpty = false;
+        boolean feedAll = false;
         double timeoutSeconds;
 
         Step(AutoLibrary.Leg leg, GoalScanner.Alliance alliance) {
@@ -1092,6 +1080,12 @@ public class MatchAuto extends LinearOpMode {
             return this;
         }
 
+        Step feeds(int count) {
+            shots = count;
+            feedAll = true;
+            return this;
+        }
+
         Step untilEmpty() {
             untilEmpty = true;
             return this;
@@ -1115,7 +1109,7 @@ public class MatchAuto extends LinearOpMode {
         String actions() {
             StringBuilder text = new StringBuilder();
             if (intakeWhileDriving) text.append("  intake-drive");
-            if (shots > 0) text.append(String.format("  shoot %d", shots));
+            if (shots > 0) text.append(String.format(feedAll ? "  feed %d" : "  shoot %d", shots));
             if (velocity > 0) text.append(String.format(" @%.0f", velocity));
             if (intakeSeconds > 0) text.append(String.format("  intake %.1fs", intakeSeconds));
             if (waitSeconds > 0) text.append(String.format("  wait %.1fs", waitSeconds));

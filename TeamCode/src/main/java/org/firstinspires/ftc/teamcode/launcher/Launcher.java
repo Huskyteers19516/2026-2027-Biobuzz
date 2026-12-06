@@ -55,6 +55,7 @@ public class Launcher {
     public static double FIRST_BALL_TRIM = -35.0;
     public static double SECOND_BALL_TRIM = -20.0;
     public static double SEQUENCE_RESET_SECONDS = 1.0;
+    public static double STREAM_OPEN_SECONDS = 0.9;
     public static double DEFAULT_READY_STABLE_SECONDS = 0.12;
     public static int READY_FILTER_SAMPLES = 4;
     public static double DEFAULT_SHOT_DETECT_DROP = 60.0;
@@ -136,6 +137,7 @@ public class Launcher {
         public double counterTarget = 0.0;
         public int burstIndex = 0;
         public int burstSize = 0;
+        public int streamBalls = 0;
         public ControlMode mode;
         public boolean recoveryBoost;
         public double kS;
@@ -173,8 +175,9 @@ public class Launcher {
         }
 
         public String summary() {
-            return String.format("#%d%s pre %.0f/%.0f cw %.0f/%.0f dip %.0f %s rec %s%s%s",
+            return String.format("#%d%s%s pre %.0f/%.0f cw %.0f/%.0f dip %.0f %s rec %s%s%s",
                     number, burstIndex > 0 ? String.format(" (%d/%d)", burstIndex, burstSize) : "",
+                    streamBalls > 0 ? String.format(" STREAM x%d", streamBalls) : "",
                     preVelocity, target, preCounterVelocity, counterTarget, dip(),
                     detected ? String.format("det %.2fs", detectSeconds) : "NO DIP",
                     recoverySeconds >= 0 ? String.format("%.2fs", recoverySeconds) : "...",
@@ -216,6 +219,7 @@ public class Launcher {
 
     private ControlMode controlMode;
     public boolean sequenceTrim = false;
+    public boolean streamBurst = false;
     private int sequenceShots = 0;
     private double lastWantAt = -1.0;
     private double targetVelocity = DEFAULT_TARGET_VELOCITY;
@@ -703,6 +707,16 @@ public class Launcher {
         if (state == State.FEEDING) {
             Shot shot = activeShot;
             double feedTime = now - shot.startTime;
+            if (shot.streamBalls > 0) {
+                if (!shot.detected && measured <= Math.min(shot.preVelocity, shotTargetVelocity()) - shotDetectDrop) {
+                    shot.detected = true;
+                    shot.detectSeconds = feedTime;
+                }
+                if (feedTime >= STREAM_OPEN_SECONDS) {
+                    finishFeed(shot.detected);
+                }
+                return;
+            }
             double reference = Math.min(shot.preVelocity, shotTargetVelocity());
             boolean bigDip;
             boolean dip;
@@ -828,6 +842,11 @@ public class Launcher {
             burstFired++;
             activeShot.burstIndex = burstFired;
             activeShot.burstSize = burstSize;
+            if (streamBurst && queuedShots > 0 && activeShot.burstIndex == 1) {
+                activeShot.streamBalls = queuedShots + 1;
+                burstFired += queuedShots;
+                queuedShots = 0;
+            }
         }
         queuedAt = now;
         waitingSince = -1.0;
@@ -841,9 +860,10 @@ public class Launcher {
         Shot shot = activeShot;
         shot.feedSeconds = now - shot.startTime;
         shot.endTime = now;
-        shotsAttempted++;
+        int balls = Math.max(1, shot.streamBalls);
+        shotsAttempted += balls;
         if (detected) {
-            shotsDetected++;
+            shotsDetected += balls;
         }
         if (encoderFault) {
             faultReadyAt = now + FAULT_RECOVERY_SECONDS;

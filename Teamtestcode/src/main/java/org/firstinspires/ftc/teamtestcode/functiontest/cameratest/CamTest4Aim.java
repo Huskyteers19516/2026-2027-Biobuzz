@@ -1,10 +1,10 @@
-package org.firstinspires.ftc.teamcode.opmode.cameratest;
+package org.firstinspires.ftc.teamtestcode.functiontest.cameratest;
 
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
-import org.firstinspires.ftc.teamcode.opmode.GoalAim;
-import org.firstinspires.ftc.teamcode.opmode.GoalScanner;
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamtestcode.other.robot.opmode.GoalAim;
+import org.firstinspires.ftc.teamtestcode.other.robot.opmode.GoalScanner;
+import org.firstinspires.ftc.teamtestcode.other.robot.pedroPathing.Constants;
 
 import java.util.Locale;
 

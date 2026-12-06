@@ -62,6 +62,7 @@ public class RobotTeleOp extends OpMode {
     private boolean transferLatched = false;
     private int flowerIndex = Constants.FLOWER_START_INDEX;
     private boolean slowMode = false;
+    private boolean singleMode = true;
 
     private boolean leftTriggerLatched = false;
     private boolean rightTriggerLatched = false;
@@ -156,7 +157,7 @@ public class RobotTeleOp extends OpMode {
 
         flowerIntake = hardwareMap.get(Servo.class, Constants.FLOWER_INTAKE);
         launcher = new Launcher(hardwareMap);
-        launcher.sequenceTrim = true;
+        launcher.streamBurst = true;
         launcher.setQueueExpireSeconds(Launcher.TELEOP_QUEUE_EXPIRE_SECONDS);
         launcher.setReadyTimeoutSeconds(Launcher.TELEOP_READY_TIMEOUT_SECONDS);
         try {
@@ -303,10 +304,13 @@ public class RobotTeleOp extends OpMode {
         boolean intakeTogglePressed = triggerRisingEdge(leftTriggerValue, leftTriggerLatched);
         leftTriggerLatched = updateTriggerLatch(leftTriggerValue, leftTriggerLatched);
         double rightTriggerValue = gamepad1.right_trigger;
+        boolean firePressed = triggerRisingEdge(rightTriggerValue, rightTriggerLatched);
         rightTriggerLatched = updateTriggerLatch(rightTriggerValue, rightTriggerLatched);
-        double singleTriggerValue = gamepad2.left_trigger;
-        boolean singleShotPressed = triggerRisingEdge(singleTriggerValue, singleTriggerLatched);
-        singleTriggerLatched = updateTriggerLatch(singleTriggerValue, singleTriggerLatched);
+        double modeTriggerValue = gamepad2.left_trigger;
+        if (triggerRisingEdge(modeTriggerValue, singleTriggerLatched)) {
+            singleMode = !singleMode;
+        }
+        singleTriggerLatched = updateTriggerLatch(modeTriggerValue, singleTriggerLatched);
         boolean reversing = gamepad1.left_bumper;
         boolean aimHeld = gamepad1.right_bumper;
 
@@ -384,7 +388,7 @@ public class RobotTeleOp extends OpMode {
         if (Double.isNaN(rangeVelocity) || Math.abs(rangeNow - rangeVelocity) >= RangeShot.DEADBAND_TICKS) {
             rangeVelocity = rangeNow;
         }
-        boolean shotPending = rightTriggerLatched || launcher.queuedShots() > 0 || launcher.isBusy();
+        boolean shotPending = launcher.queuedShots() > 0 || launcher.isBusy();
         if (Double.isNaN(lockedBase) || !shotPending) {
             lockedBase = rangeVelocity;
         }
@@ -402,10 +406,9 @@ public class RobotTeleOp extends OpMode {
             velocityTrim -= OUTTAKE_BIG_STEP;
         }
         velocityTrim = Range.clip(velocityTrim, -MAX_VELOCITY_TRIM, MAX_VELOCITY_TRIM);
-        double holdBoost = rightTriggerLatched && !gamepad1.left_bumper ? launcher.burstBoost : 0.0;
-        boolean wantsToShoot = rightTriggerLatched || singleTriggerLatched || aimHeld || gamepad2.x;
+        boolean wantsToShoot = rightTriggerLatched || shotPending || aimHeld || gamepad2.x;
         overshootNow = overshoot(baseVelocity + velocityTrim, wantsToShoot);
-        launcher.setTargetVelocity(baseVelocity + velocityTrim + holdBoost + overshootNow);
+        launcher.setTargetVelocity(baseVelocity + velocityTrim + overshootNow);
 
         if (aimHeld && !wasAimHeld) {
             burstThisHold = launcher.queuedShots() > 0 || launcher.isBusy();
@@ -417,8 +420,9 @@ public class RobotTeleOp extends OpMode {
             launcher.cancelShots();
             autoBurstPending = false;
         } else {
-            if (singleShotPressed && launcher.queuedShots() == 0) {
-                launcher.requestShots(1);
+            boolean launcherIdle = launcher.queuedShots() == 0 && !launcher.isBusy();
+            if (firePressed && launcherIdle) {
+                launcher.requestShots(singleMode ? 1 : Launcher.BURST_SIZE);
                 burstThisHold = aimHeld;
             }
             if (aiming && aligned && !backingUp && (aim.inEntryAngle || centerAim.cameraConfirmed()) && !goalBlocked && !burstThisHold && launcher.queuedShots() == 0) {
@@ -441,8 +445,6 @@ public class RobotTeleOp extends OpMode {
             autoBurstPending = false;
         }
         launcher.setFireAllowed((!aiming || (aligned && !backingUp)) && !goalBlocked);
-        boolean fireHeld = rightTriggerLatched && !reversing;
-        launcher.setFiring(fireHeld);
         launcher.setManualBlockerOpen(gamepad2.x);
 
         double scale = slowMode ? SLOW_SCALE : 1.0;
@@ -870,7 +872,8 @@ public class RobotTeleOp extends OpMode {
         addPoseTelemetry(pose);
         telemetry.addData("Position", "%s  |  %s", poseSource(), relocMessage);
         telemetry.addData("Camera fusion", CAMERA_FUSION ? fusionMessage : "OFF (RobotTeleOp.CAMERA_FUSION)");
-        telemetry.addData("Fire (gp1 RT)", rightTriggerLatched ? launcher.statusText() : "released");
+        telemetry.addData("Fire", launcher.queuedShots() > 0 || launcher.isBusy() ? launcher.statusText() : "idle");
+        telemetry.addData("Shot mode", singleMode ? "SINGLE - gp1 RT fires 1   (gp2 LT = switch)" : "BURST 3 - gp1 RT fires 3   (gp2 LT = switch)");
         if (overshootNow > 0) {
             telemetry.addData("Start overshoot", "+%.0f %s", overshootNow,
                     overshootPeakAt < 0 ? "climbing" : "coming down");
@@ -898,7 +901,7 @@ public class RobotTeleOp extends OpMode {
                 transferLatched ? "ON" : "OFF", transferPower);
         telemetry.addData("Slow mode", slowMode ? String.format("ON  %.2f", SLOW_SCALE) : "OFF");
         telemetry.addLine("gp1 RB hold = aim + fire 3   gp1 A = spin + camera finds position   gp1 BACK = re-zero at park pose");
-        telemetry.addLine("gp1 RT hold = fire one ball each time the wheel is at speed   gp2 LT fire 1   gp1 LB cancel   gp2 Y launcher   gp2 X hold = open blocker");
+        telemetry.addLine("gp1 RT press = fire (3 or 1)   gp2 LT = switch BURST/SINGLE   gp1 LB hold = intake reverse   gp2 Y launcher   gp2 X hold = open blocker");
         telemetry.addData("Camera", scanner.isAvailable() ? scanner.cameraState() : "NOT AVAILABLE  " + scanner.fault());
     }
 

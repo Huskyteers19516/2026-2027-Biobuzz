@@ -1,13 +1,13 @@
-package org.firstinspires.ftc.teamcode.opmode.autolib;
+package org.firstinspires.ftc.teamtestcode.other.robot.opmode.autolib;
 
 import com.pedropathing.math.Pose;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
-import org.firstinspires.ftc.teamcode.opmode.FieldPoints;
-import org.firstinspires.ftc.teamcode.opmode.GoalAim;
-import org.firstinspires.ftc.teamcode.opmode.GoalScanner;
-import org.firstinspires.ftc.teamcode.panels.PanelsBridge;
+import org.firstinspires.ftc.teamtestcode.other.robot.opmode.FieldPoints;
+import org.firstinspires.ftc.teamtestcode.other.robot.opmode.GoalAim;
+import org.firstinspires.ftc.teamtestcode.other.robot.opmode.GoalScanner;
+import org.firstinspires.ftc.teamtestcode.panels.PanelsBridge;
 
 import java.util.ArrayList;
 import java.util.Collections;

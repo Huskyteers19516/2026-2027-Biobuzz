@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.opmode.cameratest;
+package org.firstinspires.ftc.teamtestcode.functiontest.cameratest;
 
 import org.firstinspires.ftc.robotcore.internal.system.AppUtil;
 

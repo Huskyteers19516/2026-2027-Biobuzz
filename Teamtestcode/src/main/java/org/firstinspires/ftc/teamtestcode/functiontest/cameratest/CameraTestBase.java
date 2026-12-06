@@ -1,4 +1,4 @@
-package org.firstinspires.ftc.teamcode.opmode.cameratest;
+package org.firstinspires.ftc.teamtestcode.functiontest.cameratest;
 
 import com.pedropathing.localization.Localizer;
 import com.qualcomm.hardware.gobilda.GoBildaPinpointDriver;
@@ -7,11 +7,11 @@ import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.hardware.DcMotor;
 import com.qualcomm.robotcore.util.Range;
 
-import org.firstinspires.ftc.teamcode.opmode.FieldPoints;
-import org.firstinspires.ftc.teamcode.opmode.GoalAim;
-import org.firstinspires.ftc.teamcode.opmode.GoalScanner;
-import org.firstinspires.ftc.teamcode.panels.PanelsBridge;
-import org.firstinspires.ftc.teamcode.pedroPathing.Constants;
+import org.firstinspires.ftc.teamtestcode.other.robot.opmode.FieldPoints;
+import org.firstinspires.ftc.teamtestcode.other.robot.opmode.GoalAim;
+import org.firstinspires.ftc.teamtestcode.other.robot.opmode.GoalScanner;
+import org.firstinspires.ftc.teamtestcode.panels.PanelsBridge;
+import org.firstinspires.ftc.teamtestcode.other.robot.pedroPathing.Constants;
 
 public abstract class CameraTestBase extends OpMode {
 

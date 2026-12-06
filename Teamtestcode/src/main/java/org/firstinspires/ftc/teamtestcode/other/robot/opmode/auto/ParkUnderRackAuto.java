@@ -20,14 +20,14 @@ public class ParkUnderRackAuto extends ParkAuto {
     protected Pose[] route(GoalScanner.Alliance alliance) {
         if (GoalAim.isBlue(alliance)) {
             return new Pose[] {
-                    FieldPointsBlue.RACK_UNDER_ENTRY,
-                    FieldPointsBlue.RACK_UNDER_EXIT,
+                    FieldPointsBlue.UNDER_RACK_CONTROL_POINT_1,
+                    FieldPointsBlue.UNDER_RACK_CONTROL_POINT_2,
                     FieldPointsBlue.PARK_POSE
             };
         }
         return new Pose[] {
-                FieldPoints.RACK_UNDER_ENTRY,
-                FieldPoints.RACK_UNDER_EXIT,
+                FieldPoints.UNDER_RACK_CONTROL_POINT_2,
+                FieldPoints.UNDER_RACK_CONTROL_POINT_1,
                 FieldPoints.PARK_POSE
         };
     }

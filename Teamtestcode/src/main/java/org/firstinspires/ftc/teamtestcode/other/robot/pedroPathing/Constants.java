@@ -31,17 +31,23 @@ public class Constants {
     public static final String INTAKE = "intake";
     public static final String TRANSFER = "transfer";
     public static final String OUTTAKE = "outtake";
+    public static final String COUNTER_WHEEL = "counterwheel";
+    public static final String COLOR_SENSOR = "color_sensor";
+    public static final float BALL_SENSOR_GAIN = 10.0f;
+    public static final double BALL_DETECT_MM = 50.0;
+    public static final double BALL_RELEASE_MARGIN_MM = 10.0;
+    public static final int MAX_BALLS = 3;
     public static final String FLOWER_INTAKE = "flower_intake";
     public static final String OUTTAKE_BLOCKER = "outtake_blocker";
     public static final String WEBCAM = "Webcam 1";
     public static final String IMU_NAME = "imu";
-    public static final String COLOR_SENSOR = "color_sensor";
 
     public static final DcMotorSimple.Direction LEFT_SIDE_DIRECTION = DcMotorSimple.Direction.REVERSE;
     public static final DcMotorSimple.Direction RIGHT_SIDE_DIRECTION = DcMotorSimple.Direction.FORWARD;
     public static final DcMotorSimple.Direction INTAKE_DIRECTION = DcMotorSimple.Direction.FORWARD;
     public static final DcMotorSimple.Direction TRANSFER_DIRECTION = DcMotorSimple.Direction.FORWARD;
     public static final DcMotorSimple.Direction OUTTAKE_DIRECTION = DcMotorSimple.Direction.REVERSE;
+    public static final DcMotorSimple.Direction COUNTER_WHEEL_DIRECTION = DcMotorSimple.Direction.REVERSE;
 
     public static double INTAKE_POWER = 1.0;
     public static double TRANSFER_POWER = 1.0;
@@ -58,11 +64,6 @@ public class Constants {
     public static double BLOCKER_OPEN_POSITION =
             Range.clip(BLOCKER_CLOSED_POSITION + BLOCKER_TURN_DEGREES / SERVO_RANGE_DEGREES, 0.0, 1.0);
 
-    public static final float BALL_SENSOR_GAIN = 10.0f;
-    public static final double BALL_DETECT_MM = 50.0;
-    public static final double BALL_RELEASE_MARGIN_MM = 10.0;
-    public static final int MAX_BALLS = 3;
-
     public static double SHOOTER_HEADING_OFFSET_DEGREES = 0.0;
     public static final double MAX_GOAL_ENTRY_ANGLE_DEGREES = 90.0;
     public static double AIM_KP = 1.5;
@@ -71,6 +72,12 @@ public class Constants {
     public static double AIM_TOLERANCE_DEGREES = 2.0;
     public static double AIM_SETTLE_SECONDS = 0.15;
 
+    public static boolean CAMERA_ENABLED_IN_MATCH = true;
+    public static boolean VISION_AIM_IN_TELEOP = true;
+    public static boolean VISION_DISTANCE_FOR_VELOCITY = false;
+    public static double VISION_MAX_SPREAD_INCHES = 3.0;
+    public static double VISION_MAX_GOAL_DISAGREEMENT_INCHES = 18.0;
+    public static double VISION_MAX_AIM_CORRECTION_DEGREES = 8.0;
     public static final boolean GOAL_CHECK_CALIBRATED = false;
     public static double CAMERA_ROLL_OFFSET_DEGREES = 0.0;
     public static double GOAL_UP_MAX_ABS_ROLL_DEGREES = 90.0;
@@ -87,7 +94,7 @@ public class Constants {
     private static final DistanceUnit PINPOINT_OFFSET_UNIT = DistanceUnit.MM;
     private static final DistanceUnit PINPOINT_GLOBAL_UNIT = DistanceUnit.INCH;
     private static final GoBildaPinpointDriver.EncoderDirection PINPOINT_X_POD_DIRECTION =
-            GoBildaPinpointDriver.EncoderDirection.FORWARD;
+            GoBildaPinpointDriver.EncoderDirection.REVERSED;
     private static final GoBildaPinpointDriver.EncoderDirection PINPOINT_Y_POD_DIRECTION =
             GoBildaPinpointDriver.EncoderDirection.FORWARD;
     private static final GoBildaPinpointDriver.GoBildaOdometryPods PINPOINT_POD_TYPE =

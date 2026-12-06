@@ -1,11 +1,11 @@
-package org.firstinspires.ftc.teamcode.opmode.teleOp;
+package org.firstinspires.ftc.teamtestcode.functiontest.robot;
 
 import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 
-import org.firstinspires.ftc.teamcode.launcher.Launcher;
-import org.firstinspires.ftc.teamcode.launcher.ShotLog;
-import org.firstinspires.ftc.teamcode.launcher.ShotZones;
+import org.firstinspires.ftc.teamtestcode.other.robot.launcher.Launcher;
+import org.firstinspires.ftc.teamtestcode.other.robot.launcher.ShotLog;
+import org.firstinspires.ftc.teamtestcode.other.robot.launcher.ShotZones;
 
 import java.util.List;
 

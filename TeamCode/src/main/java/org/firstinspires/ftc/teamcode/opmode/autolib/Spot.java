@@ -36,6 +36,8 @@ public enum Spot {
 
     PARK(FieldPoints.PARK_POSE, FieldPointsBlue.PARK_POSE, false),
 
+    GARDEN(FieldPoints.GARDEN, FieldPointsBlue.GARDEN, false),
+
     LOW_START(FieldPoints.LOW_START, FieldPointsBlue.LOW_START, false),
     LOW_SHOOT(FieldPoints.LOW_SHOOT, FieldPointsBlue.LOW_SHOOT, false),
     LOW_PARK(FieldPoints.LOW_PARK, FieldPointsBlue.LOW_PARK, false),
