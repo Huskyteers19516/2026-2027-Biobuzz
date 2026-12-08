@@ -39,6 +39,7 @@ public class FieldPointsBlue {
     public static final Pose PARK_POSE = new Pose(131.1, 36.5, Math.toRadians(270.0));
 
     public static final Pose GARDEN = new Pose(133.0, 134.0, Math.toRadians(0.0));
+    public static final Pose GARDEN_LOOK = new Pose(110.0, 128.0, Math.toRadians(15.0));
 
     public static final boolean FAR_START_CONFIRMED = true;
     public static final Pose FAR_START = LOW_START;

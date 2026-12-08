@@ -22,6 +22,7 @@ import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_4;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_4_END;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.FLOWER_4_START;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.GARDEN;
+import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.GARDEN_LOOK;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.LOW_PARK;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.LOW_PARK_VIA;
 import static org.firstinspires.ftc.teamcode.opmode.autolib.Spot.LOW_SHOOT;
@@ -270,6 +271,8 @@ public final class AutoLibrary {
         section("Garden: drive to our garden, intake, come back");
         path(191, SHOOT_1, GARDEN);
         path(193, GARDEN, SHOOT_1);
+        path(194, SHOOT_1, GARDEN_LOOK);
+        path(195, GARDEN_LOOK, SHOOT_1);
     }
 
     public static synchronized AutoLibrary get() {

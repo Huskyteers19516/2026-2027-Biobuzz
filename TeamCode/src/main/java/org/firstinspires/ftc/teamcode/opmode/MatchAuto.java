@@ -91,16 +91,16 @@ public class MatchAuto extends LinearOpMode {
     private String localizerFix = null;
     private String localizerCheck = null;
 
-    private Follower follower;
+    Follower follower;
     private GoalScanner scanner;
-    private DcMotor intake;
+    DcMotor intake;
     private Launcher launcher;
 
-    private final ElapsedTime runtime = new ElapsedTime();
+    final ElapsedTime runtime = new ElapsedTime();
     private boolean parking = false;
     private String parkResult = "not started";
 
-    private GoalScanner.Alliance alliance = FieldPoints.DEFAULT_ALLIANCE;
+    GoalScanner.Alliance alliance = FieldPoints.DEFAULT_ALLIANCE;
 
     private String lastPathResult = "none";
     private String lastShotResult = "none";
@@ -144,6 +144,7 @@ public class MatchAuto extends LinearOpMode {
         follower.setPose(startPose());
 
         List<Step> mission = route();
+        openExtras();
         initSinceNanos = System.nanoTime() + FRAME_IN_FLIGHT_NANOS;
 
         try {
@@ -196,6 +197,7 @@ public class MatchAuto extends LinearOpMode {
                     telemetry.addLine("then set " + CONFIRM_FLAGS + " = true.");
                 }
 
+                addInitTelemetry();
                 telemetry.addLine("Nothing is commanded until START");
                 telemetry.update();
             }
@@ -276,6 +278,7 @@ public class MatchAuto extends LinearOpMode {
                     scanner.updateCount(), scanner.clusterFrameCount());
             telemetry.update();
         } finally {
+            closeExtras();
             scanner.close();
         }
     }
@@ -325,7 +328,7 @@ public class MatchAuto extends LinearOpMode {
         }
     }
 
-    private void tick() {
+    void tick() {
         follower.update();
         PanelsBridge.drawRobot(follower.pose());
         scanner.update(follower.pose());
@@ -336,7 +339,7 @@ public class MatchAuto extends LinearOpMode {
         return runtime.seconds() >= AUTONOMOUS_BUDGET_SECONDS;
     }
 
-    private boolean canKeepRunning() {
+    boolean canKeepRunning() {
         return opModeIsActive() && !budgetExhausted() && !parkDue();
     }
 
@@ -457,6 +460,9 @@ public class MatchAuto extends LinearOpMode {
             return;
         }
 
+        if (step.hunt && canKeepRunning()) {
+            runHunt(index, total, step);
+        }
         if (step.shots > 0) {
             holdFor(SETTLE_SECONDS_BEFORE_SHOOT);
             runShoot(index, total, step);
@@ -467,6 +473,18 @@ public class MatchAuto extends LinearOpMode {
         if (step.pauseSeconds > 0 && canKeepRunning()) {
             holdFor(step.pauseSeconds);
         }
+    }
+
+    void openExtras() {
+    }
+
+    void addInitTelemetry() {
+    }
+
+    void closeExtras() {
+    }
+
+    void runHunt(int index, int total, Step step) {
     }
 
     private boolean drive(int index, int total, Step step) {
@@ -965,7 +983,7 @@ public class MatchAuto extends LinearOpMode {
         return startCheckNote;
     }
 
-    private double normalizeRadians(double radians) {
+    double normalizeRadians(double radians) {
         double value = radians;
         while (value > Math.PI) {
             value -= 2.0 * Math.PI;
@@ -1012,7 +1030,7 @@ public class MatchAuto extends LinearOpMode {
         telemetry.addData("Range trim", rangeNote);
     }
 
-    private void addStepTelemetry(int index, int total, Step step, String phase) {
+    void addStepTelemetry(int index, int total, Step step, String phase) {
         Pose pose = follower.pose();
         telemetry.addData("Step", "%d / %d  %s", index + 1, total, step.name);
         telemetry.addData("Phase", phase);
@@ -1051,6 +1069,7 @@ public class MatchAuto extends LinearOpMode {
         double velocity = 0.0;
         boolean untilEmpty = false;
         boolean feedAll = false;
+        boolean hunt = false;
         double timeoutSeconds;
 
         Step(AutoLibrary.Leg leg, GoalScanner.Alliance alliance) {
@@ -1086,6 +1105,11 @@ public class MatchAuto extends LinearOpMode {
             return this;
         }
 
+        Step hunt() {
+            hunt = true;
+            return this;
+        }
+
         Step untilEmpty() {
             untilEmpty = true;
             return this;
@@ -1109,6 +1133,7 @@ public class MatchAuto extends LinearOpMode {
         String actions() {
             StringBuilder text = new StringBuilder();
             if (intakeWhileDriving) text.append("  intake-drive");
+            if (hunt) text.append("  ball-hunt");
             if (shots > 0) text.append(String.format(feedAll ? "  feed %d" : "  shoot %d", shots));
             if (velocity > 0) text.append(String.format(" @%.0f", velocity));
             if (intakeSeconds > 0) text.append(String.format("  intake %.1fs", intakeSeconds));

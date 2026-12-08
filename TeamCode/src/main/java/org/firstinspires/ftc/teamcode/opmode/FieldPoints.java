@@ -40,6 +40,7 @@ public class FieldPoints {
 
     public static final Pose GARDEN = new Pose(11.0, 10.0, Math.toRadians(180.0));
     public static final double GARDEN_INTAKE_SECONDS = 1.5;
+    public static final Pose GARDEN_LOOK = new Pose(34.0, 16.0, Math.toRadians(195.0));
 
     public static final boolean FAR_START_CONFIRMED = false;
     public static final Pose FAR_START = new Pose(60.0, 134.0, Math.toRadians(270.0));
